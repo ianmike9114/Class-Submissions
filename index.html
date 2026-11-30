@@ -29,7 +29,7 @@
       if (t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark"); })();
   </script>
   <script src="js/theme.js?v=1" defer></script>
-  <link rel="stylesheet" href="css/style.css?v=65" />
+  <link rel="stylesheet" href="css/style.css?v=66" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#ffffff" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -133,7 +133,7 @@
        in document order right before DOMContentLoaded. -->
   <script src="https://accounts.google.com/gsi/client" defer></script>
   <script type="module">
-    import { initGoogleSignIn, isTeacherEmail, resolveRole, sendEmailSignInLink, isEmailSignInLink, completeEmailLinkSignIn, getRememberedEmail, rememberDevice, forgetDevice, isRememberOptedOut, setRememberOptOut, recordAuthHop, clearAuthHops, signInWithGoogleIdToken } from "./js/auth.js?v=9";
+    import { initGoogleSignIn, isTeacherEmail, resolveRole, sendEmailSignInLink, isEmailSignInLink, completeEmailLinkSignIn, getRememberedEmail, rememberDevice, forgetDevice, isRememberOptedOut, setRememberOptOut, recordAuthHop, clearAuthHops, signInWithGoogleIdToken } from "./js/auth.js?v=10";
     import { isLmsApp, nativeGoogleIdToken, setScreenshotBlock } from "./js/app-bridge.js?v=4";
     // The student page turns the app's screenshot block on and FLAG_SECURE
     // outlives page loads, so switch it off on the sign-in page.

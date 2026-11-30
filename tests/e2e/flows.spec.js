@@ -5,7 +5,8 @@
 // localhost). Sign-in uses the Auth emulator's fake Google tokens.
 
 import { test, expect } from "@playwright/test";
-import { seedTeacher, resetData, blockProduction, trackPageErrors, signIn } from "./helpers.js";
+import { seedTeacher, resetData, blockProduction, trackPageErrors, signIn, testEnvironment } from "./helpers.js";
+import { getDocs, collection, query, where } from "firebase/firestore";
 
 const TEACHER = "teacher.one@test.com";
 const TEACHER2 = "teacher.two@test.com";
@@ -695,5 +696,84 @@ test("a second open tab does not knock the first tab back to the login page", as
   await page.reload();
   await expect(page).toHaveURL(/student\.html/);
   await tab2.close();
+  expect(errors, errors.join(" | ")).toEqual([]);
+});
+
+
+// Offline submit (js/outbox.js + js/student.js flushOutbox): a student with no
+// internet opens the dashboard from saved copies, submits, the work waits on
+// the phone (survives a reload), and sends by itself when the connection is
+// back - marked "Saved offline" for the teacher.
+test("offline: open saved dashboard, submit, auto-send when back online", async ({ page, context }) => {
+  test.setTimeout(180000); // two offline reloads + reconnect waits
+  const errors = trackPageErrors(page);
+
+  const tpage = await context.browser().newPage();
+  await blockProduction(tpage);
+  tpage.on("dialog", (d) => d.accept());
+  await signIn(tpage, TEACHER, "Teacher One");
+  await tpage.waitForURL(/teacher\.html/);
+  await tpage.locator("#subjects-list [data-open]").first().click();
+  await tpage.locator("#sections-list [data-open]").first().click();
+  await tpage.locator("#view-section summary", { hasText: "Create" }).click();
+  await tpage.locator('[data-create-type="assignment"]').click();
+  await tpage.fill("#assignment-title", "E2E Offline");
+  await tpage.fill("#assignment-total-points", "10");
+  await tpage.locator("#create-submit-btn").click();
+  await expect(tpage.locator("#assignments-list")).toContainText("E2E Offline");
+
+  // Online load (saves the offline snapshot), then a second load so the
+  // service worker (now in control) has the page, scripts and SDK cached.
+  await signIn(page, STUDENT, "Juan Dela Cruz");
+  await page.waitForURL(/student\.html/);
+  await page.locator('.outline-item[data-title="E2E Offline"]').first().waitFor({ state: "attached" });
+  await page.evaluate(() => navigator.serviceWorker?.ready);
+  await page.reload();
+  await page.locator('.outline-item[data-title="E2E Offline"]').first().waitFor({ state: "attached" });
+
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.locator("#offline-bar")).toBeVisible({ timeout: 20000 });
+  await page.evaluate(() => document.querySelectorAll("#course-outline details").forEach((d) => { d.open = true; }));
+  await page.locator('.outline-item[data-title="E2E Offline"]').first().click();
+  const form = page.locator('.card[data-title="E2E Offline"] .submit-form').first();
+  await form.locator(".submission-link").fill("https://docs.google.com/document/d/e2eOffline/edit");
+  await form.locator("button[type=submit]").click();
+  const card = page.locator('.card[data-title="E2E Offline"]').first();
+  await expect(card).toContainText("Waiting to send", { timeout: 15000 });
+
+  // Still saved after closing/reopening the page with no internet.
+  await page.reload();
+  await expect(page.locator("#offline-bar")).toBeVisible({ timeout: 20000 });
+  await expect(page.locator('.outline-item[data-title="E2E Offline"]').first()).toContainText("Waiting to send");
+
+  // Back online: sends by itself, no button pressed.
+  await context.setOffline(false);
+  const env = await testEnvironment();
+  await expect.poll(async () => {
+    let data = null;
+    await env.withSecurityRulesDisabled(async (ctx) => {
+      const snap = await getDocs(query(collection(ctx.firestore(), "submissions"), where("link", "==", "https://docs.google.com/document/d/e2eOffline/edit")));
+      const hit = snap.docs.find((d) => d.data().link === "https://docs.google.com/document/d/e2eOffline/edit");
+      data = hit ? hit.data() : null;
+    });
+    return data ? { savedOffline: data.savedOffline, hasSynced: !!data.syncedAt, status: data.status } : null;
+  }, { timeout: 30000 }).toEqual({ savedOffline: true, hasSynced: true, status: "pending" });
+  await expect(page.locator("#offline-bar")).toHaveCount(0, { timeout: 20000 });
+  await expect(page.locator('.outline-item[data-title="E2E Offline"]').first()).not.toContainText("Waiting to send", { timeout: 20000 });
+
+  // Teacher sees the badge (fresh page, same as the other flows).
+  await tpage.close();
+  const tpage2 = await context.browser().newPage();
+  await blockProduction(tpage2);
+  tpage2.on("dialog", (d) => d.accept());
+  await signIn(tpage2, TEACHER, "Teacher One");
+  await tpage2.waitForURL(/teacher\.html/);
+  await tpage2.locator("#subjects-list [data-open]").first().click();
+  await tpage2.locator("#sections-list [data-open]").first().click();
+  await tpage2.locator("#assignments-list .assign-row", { hasText: "E2E Offline" }).locator("[data-open]").first().click();
+  await tpage2.locator("[data-review]").first().click();
+  await expect(tpage2.locator(".offline-badge")).toContainText("Saved offline");
+  await tpage2.close();
   expect(errors, errors.join(" | ")).toEqual([]);
 });

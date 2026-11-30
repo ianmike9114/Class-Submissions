@@ -1,10 +1,11 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId } from "./shared.js?v=2";
-import { guardPage, signOutUser } from "./auth.js?v=9";
+import { guardPage, signOutUser } from "./auth.js?v=10";
 import { isLmsApp, isAndroid, wantsApk, setScreenshotBlock, APP_APK_URL, APK_INSTALL_STEPS_HTML } from "./app-bridge.js?v=4";
 import { startApkDownload } from "./pwa-install.js?v=3";
 import {
   collection, addDoc, setDoc, doc, deleteDoc, getDoc, getDocs, updateDoc, query, where, arrayUnion, arrayRemove, serverTimestamp, documentId, onSnapshot,
+  disableNetwork, enableNetwork,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { toEmbedUrl, toDownloadUrl, openInChromeButton, wireOpenInChromeButtons, extractFirstEmbeddableUrl, embedBlockFor, usesIosFileCard } from "./embed.js?v=8";
 import { runCode } from "./runner.js?v=1";
@@ -16,8 +17,12 @@ import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
 import {
   readCache, writeCache, staleSectionIds, assignmentDelta, asDoc, chunk, readStore, writeStore, fitToBudget,
-  SUB_PREFIX, SUB_CACHE_TTL_MS, TERM_PREFIX, TERM_CACHE_TTL_MS,
-} from "./assignment-cache.js?v=4";
+  SUB_PREFIX, SUB_CACHE_TTL_MS, TERM_PREFIX, TERM_CACHE_TTL_MS, OFFLINE_PREFIX,
+} from "./assignment-cache.js?v=5";
+import {
+  outboxPut, outboxDelete, outboxGet, outboxList, outboxMap, requestPersistentStorage,
+  classifySendError, backoffMs, withSendTimeout,
+} from "./outbox.js?v=2";
 
 let currentUser = null;
 function el(id) { return document.getElementById(id); }
@@ -515,11 +520,69 @@ async function afterOwnSubmissionWrite(assignmentId) {
   }
 }
 
+// Offline mode: set by loadEverything() when the phone has no internet but
+// this student loaded the dashboard before. Everything then renders from the
+// saved copies (offline snapshot + assignment/submission caches, whatever
+// their age), no network read runs, and no cache is overwritten.
+let offlineMode = false;
+// assignmentId -> outbox item (js/outbox.js) for work saved on this phone
+// but not sent yet. Refreshed on every loadEverything().
+let queuedByAssignment = new Map();
+
+// Errors that mean "no connection", not "not allowed".
+function isNetworkError(err) {
+  const code = err?.code;
+  return navigator.onLine === false || code === "unavailable" || code === "timeout"
+    || code === "deadline-exceeded" || /Taking too long|network|Failed to fetch|offline/i.test(err?.message || "");
+}
+
+function renderOfflineBar() {
+  const bar = el("offline-bar");
+  if (!offlineMode) { bar?.remove(); return; }
+  if (bar) return;
+  const div = document.createElement("div");
+  div.id = "offline-bar";
+  div.className = "get-app-banner";
+  div.setAttribute("role", "status");
+  div.innerHTML = `<span>&#128244; <strong>You're offline.</strong> Showing your saved classes. Work you submit will send by itself when you're back online.</span>`;
+  document.querySelector("main")?.prepend(div);
+}
+
 async function loadEverything() {
-  const enrollSnap = await getDocs(
-    query(collection(db, "enrollments"), where("studentUID", "==", dataUID()), ...ownerScope())
-  );
-  const allEnrollments = enrollSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  offlineMode = false;
+  const offlineSnap = viewCtx ? null : readStore(OFFLINE_PREFIX, dataUID());
+  const haveSnap = Array.isArray(offlineSnap?.enrollments);
+  // A getDocs answered from Firestore's memory cache (connection dropped
+  // mid-load) can be empty with no error. Treat it as "offline" so it never
+  // replaces the saved copies with empty lists.
+  const serverOnly = (snap) => {
+    if (haveSnap && !viewCtx && snap?.metadata?.fromCache) {
+      const e = new Error("Answered from cache (offline)."); e.code = "unavailable"; throw e;
+    }
+    return snap;
+  };
+  let allEnrollments = null;
+  if (haveSnap && navigator.onLine === false) {
+    offlineMode = true;
+  } else {
+    try {
+      const enrollSnap = await getDocs(
+        query(collection(db, "enrollments"), where("studentUID", "==", dataUID()), ...ownerScope())
+      );
+      // An empty answer that came from the (memory) cache means "couldn't ask
+      // the server", not "no classes" - use the saved copy if there is one.
+      if (haveSnap && enrollSnap.empty && enrollSnap.metadata?.fromCache) { offlineMode = true; console.info("offline mode: enrollments came from cache"); }
+      else allEnrollments = enrollSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    } catch (err) {
+      if (haveSnap && isNetworkError(err)) { offlineMode = true; console.info("offline mode: enrollments read failed:", err?.code || err?.message); }
+      else throw err;
+    }
+  }
+  if (offlineMode) {
+    allEnrollments = offlineSnap.enrollments;
+    document.getElementById("conn-error")?.remove();
+  }
+  renderOfflineBar();
 
   // (Archived + non-current-term subjects are hidden below via getHiddenSectionIds — resolved by
   // section rather than the enrollment's cached subjectId so legacy enrollments
@@ -541,13 +604,25 @@ async function loadEverything() {
   const allSectionIds = [...new Set(allEnrollments.map((en) => en.sectionId).filter(Boolean))].sort();
   const pageKey = dataUID() + "|" + allSectionIds.join(",");
   let hiddenInfo;
-  if (pageCache && pageCache.key === pageKey && Date.now() - pageCache.at < PAGE_CACHE_MS) {
+  if (offlineMode) {
+    hiddenInfo = { hidden: new Set(offlineSnap.hidden || []), sectionDocs: [], ok: false };
+  } else if (pageCache && pageCache.key === pageKey && Date.now() - pageCache.at < PAGE_CACHE_MS) {
     hiddenInfo = pageCache.info;
   } else {
     hiddenInfo = await getHiddenSectionIds(allSectionIds);
     pageCache = hiddenInfo.ok ? { key: pageKey, at: Date.now(), info: hiddenInfo } : null;
   }
   const hiddenSectionIds = hiddenInfo.hidden;
+  // Save what the dashboard needs to open offline next time (JSON, so
+  // Timestamps become plain objects - nothing offline needs them). Keeps the
+  // last good hidden list when this load couldn't work it out.
+  if (!viewCtx && !offlineMode) {
+    writeStore(OFFLINE_PREFIX, dataUID(), {
+      at: Date.now(),
+      enrollments: allEnrollments,
+      hidden: hiddenInfo.ok ? [...hiddenSectionIds] : (offlineSnap?.hidden || []),
+    });
+  }
   if (hiddenSectionIds.size) {
     enrollments = enrollments.filter((en) => !hiddenSectionIds.has(en.sectionId));
     for (let i = pendingEnrollments.length - 1; i >= 0; i--) {
@@ -556,7 +631,7 @@ async function loadEverything() {
   }
   // What this render is based on, for the live listener below (watchSections).
   renderedVersions = new Map(hiddenInfo.sectionDocs.map((d) => [d.id, d.data().assignmentsVersion ?? null]));
-  watchSections(enrollments.map((en) => en.sectionId));
+  if (!offlineMode) watchSections(enrollments.map((en) => en.sectionId));
 
   // Waiting-for-approval block: shown only when the student has pending joins.
   const waitingBlock = el("waiting-approval");
@@ -681,6 +756,7 @@ async function loadEverything() {
   const sectionDataById = new Map(hiddenInfo.sectionDocs.map((d) => [d.id, d.data()]));
   const asgCache = viewCtx ? memAsgCache : readCache(dataUID());
   const nowMs = Date.now();
+  if (!offlineMode) try {
   const plans = new Map(visibleSectionIds.map((id) => [id, sectionDataById.has(id)
     ? assignmentDelta(sectionDataById.get(id), asgCache[id], nowMs)
     : { full: true, fetchIds: [], dropIds: [] }]));
@@ -691,7 +767,7 @@ async function loadEverything() {
   if (deltaFetch.length) {
     try {
       const snaps = await Promise.all(chunk(deltaFetch).map((ids) =>
-        getDocs(query(collection(db, "assignments"), where(documentId(), "in", ids)))));
+        getDocs(query(collection(db, "assignments"), where(documentId(), "in", ids))).then(serverOnly)));
       deltaDocs = snaps.flatMap((sn) => sn.docs);
     } catch (err) {
       console.warn("assignment delta fetch failed, re-reading those classes:", err);
@@ -701,7 +777,7 @@ async function loadEverything() {
   }
   if (fullIds.size) {
     const snaps = await Promise.all(chunk([...fullIds]).map((ids) =>
-      getDocs(query(collection(db, "assignments"), where("sectionId", "in", ids)))
+      getDocs(query(collection(db, "assignments"), where("sectionId", "in", ids))).then(serverOnly)
     ));
     for (const id of fullIds) {
       const sd = sectionDataById.get(id) || {};
@@ -723,6 +799,14 @@ async function loadEverything() {
   }
   for (const id of Object.keys(asgCache)) if (!visibleSectionIds.includes(id)) delete asgCache[id];
   if (!viewCtx) writeCache(dataUID(), asgCache);
+  } catch (err) {
+    // Lost the connection part-way. The cache entries are only rebuilt after
+    // all reads succeed, so the saved copies are still intact - show them.
+    if (viewCtx || !haveSnap || !isNetworkError(err)) throw err;
+    console.info("offline mode: assignment reads failed:", err?.code || err?.message);
+    offlineMode = true;
+    renderOfflineBar();
+  }
   const assignSnap = {
     docs: visibleSectionIds
       .flatMap((id) => asgCache[id]?.docs || [])
@@ -778,10 +862,13 @@ async function loadEverything() {
     ...subSections.filter((id) => dirtySubSections.has(id)),
   ]);
   let mySubDocs = [];
-  try {
+  const fromSavedSubs = () => subSections.flatMap((sec) => (subCache[sec]?.docs || []).map((d) => asDoc(d.id, d.data)));
+  if (offlineMode) {
+    mySubDocs = fromSavedSubs();
+  } else try {
     const jobs = [...staleSubs].flatMap((sec) => chunk(idsBySection.get(sec)).map((ids) => getDocs(query(
       collection(db, "submissions"), where("studentUID", "==", dataUID()), where("assignmentId", "in", ids), ...ownerScope()
-    )).then((snap) => [sec, snap])));
+    )).then((snap) => [sec, serverOnly(snap)])));
     const results = await Promise.all(jobs);
     for (const sec of staleSubs) subCache[sec] = { v: subsVersionBySection.get(sec) ?? null, at: subNow, docs: [] };
     for (const [sec, snap] of results) snap.docs.forEach((d) => subCache[sec].docs.push({ id: d.id, data: d.data() }));
@@ -791,11 +878,23 @@ async function loadEverything() {
     mySubDocs = subSections.flatMap((sec) => (subCache[sec]?.docs || []).map((d) => asDoc(d.id, d.data)));
   } catch (err) {
     console.warn("filtered submissions query failed, using full query:", err);
-    const all = await getDocs(
-      query(collection(db, "submissions"), where("studentUID", "==", dataUID()), ...ownerScope())
-    );
-    mySubDocs = all.docs;
+    try {
+      const all = serverOnly(await getDocs(
+        query(collection(db, "submissions"), where("studentUID", "==", dataUID()), ...ownerScope())
+      ));
+      mySubDocs = all.docs;
+    } catch (err2) {
+      if (viewCtx || !haveSnap || !isNetworkError(err2)) throw err2;
+      console.info("offline mode: submission reads failed:", err2?.code || err2?.message);
+      offlineMode = true;
+      renderOfflineBar();
+      mySubDocs = fromSavedSubs();
+    }
   }
+  // Work saved on this phone but not sent yet (js/outbox.js): its card shows
+  // "Waiting to send" / "Needs attention" instead of the server's state.
+  queuedByAssignment = viewCtx ? new Map() : await outboxMap(dataUID());
+  maybeShowHomeScreenTip();
   const subDocsByAssignment = new Map();
   mySubDocs.forEach((d) => {
     const assignmentId = d.data().assignmentId;
@@ -853,6 +952,8 @@ async function loadEverything() {
               ${isDone ? "Undo" : "Mark as done"}
             </button>
           </div>`;
+      } else if (queuedByAssignment.has(aDoc.id) && !isQuizAssignment(a)) {
+        row.innerHTML = renderQueuedCard(a, queuedByAssignment.get(aDoc.id));
       } else if (!subDoc) {
         const instructionsFileBlock = materialBlock(a);
         const uploadFolderBlock = a.uploadFolderLink
@@ -1105,8 +1206,12 @@ async function loadEverything() {
 
 // One status per outline item / Up-next row, in student words. Returns
 // { key, label } where key picks the chip colour (.chip-<key>).
-function itemStatus(a, subDoc, isMaterialDone) {
+function itemStatus(a, subDoc, isMaterialDone, assignmentId) {
   if (a.type === "material") return isMaterialDone ? { key: "done", label: "Done ✓" } : { key: "material", label: "Read" };
+  const queued = assignmentId ? queuedByAssignment.get(assignmentId) : null;
+  if (queued) return queued.status === "failed"
+    ? { key: "failed", label: "Needs attention" }
+    : { key: "queued", label: "Waiting to send" };
   if (subDoc) {
     const st = subDoc.data().status;
     if (st === "published") return { key: "done", label: "Graded ✓" };
@@ -1203,7 +1308,7 @@ function renderOutline(assignmentsBySubject, subDocsByAssignment, topicOrderBySu
       for (const d of docs) {
         const a = d.data();
         const isMaterial = a.type === "material";
-        const st = itemStatus(a, subDocsByAssignment.get(d.id), doneMaterialIds.has(d.id));
+        const st = itemStatus(a, subDocsByAssignment.get(d.id), doneMaterialIds.has(d.id), d.id);
         navOrder.push({ id: d.id, subject: subjectName });
         html += `<button type="button" class="outline-item" data-jump="${d.id}" data-title="${esc(a.title)}">
           <span class="outline-item-icon" title="${isMaterial ? "Material (read)" : "Assignment (submit)"}" aria-hidden="true">${isMaterial ? "&#128196;" : "&#9998;"}</span>
@@ -1286,7 +1391,7 @@ function renderNeedsResubmission(assignmentsBySubject, subDocsByAssignment) {
       const a = aDoc.data();
       if (a.type === "material") continue;
       const sub = subDocsByAssignment.get(aDoc.id);
-      const st = itemStatus(a, sub, false);
+      const st = itemStatus(a, sub, false, aDoc.id);
       const row = { id: aDoc.id, title: a.title, subjectName, due: a.dueDate || "", note: sub?.data().finalGrade?.feedback || "" };
       if (st.key === "returned") groups.returned.push(row);
       else if (st.key === "missing") groups.missing.push(row);
@@ -1899,8 +2004,9 @@ async function createSubmission(assignmentId, payload) {
         codeOutput: payload.codeOutput,
         photoPages: payload.photoPages,
         ...(payload.demoLink !== undefined ? { demoLink: payload.demoLink } : {}),
+        ...(payload.savedOffline ? { savedOffline: true, syncedAt: payload.syncedAt } : {}),
         status: "pending",
-        submittedAt: Date.now(),
+        submittedAt: payload.submittedAt ?? Date.now(),
       });
       return "updated";
     }
@@ -1952,56 +2058,254 @@ function wireSubmitForm(form) {
     btn.disabled = true;
     btn.textContent = submissionId ? "Saving..." : "Submitting...";
 
+    // Editing re-queues it for review - always writes status back to
+    // "pending", which also clears the "returned" teacher-note state on the
+    // card, and refreshes submittedAt (the moment Submit was pressed, kept
+    // as-is if the send has to wait for internet).
+    // Assignments created before multi-teacher support have no ownerEmail -
+    // those belong to the super admin (the one teacher that existed then).
+    const item = {
+      id: submissionId || submissionDocId(assignmentId),
+      uid: currentUser.uid,
+      assignmentId,
+      mode: submissionId ? "edit" : "create",
+      payload: submissionId
+        ? { link, code, codeOutput, photoPages, ...extra, status: "pending", submittedAt: Date.now() }
+        : {
+            assignmentId,
+            studentUID: currentUser.uid,
+            studentName: currentUser.displayName || currentUser.email,
+            link, code, codeOutput, photoPages, ...extra,
+            status: "pending",
+            submittedAt: Date.now(),
+            ownerEmail: assignmentsById.get(assignmentId)?.ownerEmail || ADMIN_EMAIL,
+          },
+      title: assignmentsById.get(assignmentId)?.title || "",
+      capturedAt: Date.now(),
+      status: "pending",
+      attempts: 0,
+      lastError: null,
+    };
+
+    // 1) Save on the phone first (js/outbox.js), so nothing is lost if the
+    //    connection drops or the page closes before the server answers.
     try {
-      if (submissionId) {
-        // Editing re-queues it for review - always writes status back to
-        // "pending", which also clears the "returned" teacher-note state
-        // on the card, and refreshes submittedAt.
-        await updateDoc(doc(db, "submissions", submissionId), {
-          link,
-          code,
-          codeOutput,
-          photoPages,
-          ...extra,
-          status: "pending",
-          submittedAt: Date.now(),
-        });
-      } else {
-        // Assignments created before multi-teacher support have no
-        // ownerEmail - those belong to the super admin (the one teacher
-        // that existed then).
-        const assignmentOwnerEmail = assignmentsById.get(assignmentId)?.ownerEmail || ADMIN_EMAIL;
-        await createSubmission(assignmentId, {
-          assignmentId,
-          studentUID: currentUser.uid,
-          studentName: currentUser.displayName || currentUser.email,
-          link,
-          code,
-          codeOutput,
-          photoPages,
-          ...extra,
-          status: "pending",
-          submittedAt: Date.now(),
-          ownerEmail: assignmentOwnerEmail,
-        });
-      }
-      await afterOwnSubmissionWrite(assignmentId);
-      pendingPhotos.delete(assignmentId);
-      pendingCodeOutput.delete(assignmentId);
-      toast(submissionId ? "Saved — resubmitted for review." : "Submitted!");
-      loadEverything();
+      await outboxPut(item);
     } catch (err) {
-      if (err && err.stateChanged) {
-        // The real state on the server differs from what this page showed.
-        // Photos stay in pendingPhotos; reload the lists so the card is accurate.
-        alert(err.message);
-        loadEverything();
-        return;
-      }
-      alert((submissionId ? "Save failed: " : "Submit failed: ") + friendlyError(err));
+      console.error("outbox save failed:", err);
+      alert("Couldn't save your work on this phone (storage full or blocked). Free up some space, then try again.");
       btn.disabled = false;
       btn.textContent = originalLabel;
+      return;
     }
+
+    // 2) Try to send right away. Offline or slow: keep it saved, it sends by
+    //    itself later (flushOutbox).
+    const result = navigator.onLine === false ? "queued" : await sendQueued(item, { waited: false });
+    if (result === "sent" || result === "queued") {
+      pendingPhotos.delete(assignmentId);
+      pendingCodeOutput.delete(assignmentId);
+      toast(result === "sent"
+        ? (submissionId ? "Saved — resubmitted for review." : "Submitted!")
+        : "Saved on this phone. It will send by itself when you're online.");
+      loadEverything().catch(showConnectionError);
+      return;
+    }
+    // Refused by the server: behave as before (nothing stays queued).
+    await outboxDelete(item.id).catch(() => {});
+    if (result.err && result.err.stateChanged) {
+      // The real state on the server differs from what this page showed.
+      // Photos stay in pendingPhotos; reload the lists so the card is accurate.
+      alert(result.err.message);
+      loadEverything().catch(showConnectionError);
+      return;
+    }
+    alert((submissionId ? "Save failed: " : "Submit failed: ") + friendlyError(result.err));
+    btn.disabled = false;
+    btn.textContent = originalLabel;
+  });
+}
+
+// ---------- offline submit outbox (js/outbox.js) ----------
+// Ids being sent right now, so a flush never races the submit button.
+const sendingIds = new Set();
+// id -> { capturedAt, write } for writes Firestore still holds. A timed-out
+// write is NOT cancelled - the SDK keeps it and sends it when the connection
+// returns - so a retry of the same saved copy waits on that write instead of
+// queueing another full copy (photos included) behind it.
+const inflightWrites = new Map();
+
+// Sends one saved submission through the SAME write paths as an online submit
+// (createSubmission's stale-page fallback and the field-limited edit), which
+// is what protects a graded or returned submission from being overwritten.
+// Returns "sent", "queued" (kept for later) or { err } (refused for good).
+// waited=true marks it for the teacher as "Saved offline" with the server's
+// arrival time (firestore.rules allows exactly these two extra fields).
+async function sendQueued(item, { waited }) {
+  if (sendingIds.has(item.id)) return "queued";
+  sendingIds.add(item.id);
+  try {
+    let pending = inflightWrites.get(item.id);
+    if (!pending || pending.capturedAt !== item.capturedAt) {
+      const offlineFields = waited ? { savedOffline: true, syncedAt: serverTimestamp() } : {};
+      const write = item.mode === "edit"
+        ? updateDoc(doc(db, "submissions", item.id), { ...item.payload, ...offlineFields })
+        : createSubmission(item.assignmentId, { ...item.payload, ...offlineFields });
+      pending = { capturedAt: item.capturedAt, write };
+      inflightWrites.set(item.id, pending);
+      const forget = () => { if (inflightWrites.get(item.id) === pending) inflightWrites.delete(item.id); };
+      write.then(forget, forget);
+    }
+    await withSendTimeout(pending.write);
+    // Delete only the copy that was sent: a newer resubmit saved meanwhile
+    // (different capturedAt) stays queued.
+    const stored = await outboxGet(item.id).catch(() => null);
+    if (stored && stored.capturedAt === item.capturedAt) {
+      await outboxDelete(item.id).catch((e) => console.warn("outbox delete failed:", e));
+    }
+    await afterOwnSubmissionWrite(item.assignmentId);
+    return "sent";
+  } catch (err) {
+    if (classifySendError(err) === "retry") {
+      item.attempts = (item.attempts || 0) + 1;
+      item.lastError = err?.code || err?.message || "offline";
+      await outboxPut(item).catch((e) => console.warn("outbox update failed:", e));
+      return "queued";
+    }
+    return { err };
+  } finally {
+    sendingIds.delete(item.id);
+  }
+}
+
+let flushing = false;
+let flushTimer = null;
+
+// Sends every saved submission of the signed-in student, oldest first. Stops
+// at the first "still offline" so a dead connection isn't hammered, and
+// retries with backoff while anything is waiting. A refused item is marked
+// "failed" and shown as "Needs attention" - never retried by itself.
+async function flushOutbox() {
+  // Offline: don't burn attempts (and block the "online" trigger for 20s on a
+  // send that can't work) - the "online" event starts the next flush.
+  if (flushing || viewCtx || !currentUser || navigator.onLine === false) return;
+  flushing = true;
+  clearTimeout(flushTimer);
+  let sent = 0;
+  let waiting = null;
+  try {
+    const items = (await outboxList(currentUser.uid))
+      .filter((it) => it.status === "pending")
+      .sort((x, y) => (x.capturedAt || 0) - (y.capturedAt || 0));
+    for (const it of items) {
+      const r = await sendQueued(it, { waited: true });
+      if (r === "sent") { sent++; continue; }
+      if (r === "queued") { waiting = it; break; }
+      it.status = "failed";
+      it.lastError = r.err?.stateChanged
+        ? "your teacher already checked this activity, so it can't be changed"
+        : friendlyError(r.err);
+      await outboxPut(it).catch(() => {});
+    }
+  } catch (err) {
+    console.warn("outbox flush failed:", err);
+  } finally {
+    flushing = false;
+  }
+  if (waiting) flushTimer = setTimeout(flushOutbox, backoffMs(waiting.attempts || 1));
+  if (sent) {
+    toast(sent === 1 ? "Your saved work was sent." : `Your ${sent} saved submissions were sent.`);
+  }
+  // Re-render when something changed and it's safe (never wipe typing).
+  if (sent || offlineMode) refreshAfterReconnect();
+}
+
+// Reload the dashboard after work was sent or the connection came back. Right
+// after a reconnect Firestore can still answer from its cache for a few
+// seconds, which puts the page back in offline mode - so while the phone says
+// it's online but the page is still offline, try again (10s, 20s, ... 60s;
+// about 3.5 minutes in all). Also retried while the student is typing.
+let reconnectTimer = null;
+function refreshAfterReconnect(tries = 0) {
+  clearTimeout(reconnectTimer);
+  if (navigator.onLine === false || viewCtx) return;
+  const busy = studentIsBusy();
+  const again = () => { if ((offlineMode || busy) && tries < 6) reconnectTimer = setTimeout(() => refreshAfterReconnect(tries + 1), 10000 * (tries + 1)); };
+  if (busy) { again(); return; } // never wipe typing
+  const openId = el("assignments-list")?.querySelector(".card.is-open")?.dataset.assignmentId;
+  pageCache = null;
+  loadEverything()
+    .then(() => { if (openId) openAssignment(openId); })
+    .catch((err) => console.warn("reload after reconnect failed:", err))
+    .finally(again);
+}
+
+function renderQueuedCard(a, q) {
+  const failed = q.status === "failed";
+  const photos = q.payload?.photoPages?.length || 0;
+  const what = photos ? ` (${photos} photo${photos === 1 ? "" : "s"})` : "";
+  return `
+    <strong>${esc(a.title)}</strong>
+    ${failed
+      ? '<span class="chip chip-failed">&#9888; Needs attention</span>'
+      : '<span class="chip chip-queued">&#9203; Waiting to send</span>'}
+    <p class="queued-note">${failed
+      ? `This couldn't be sent: ${esc(String(q.lastError || "the server refused it").replace(/[.\s]+$/, ""))}. Your saved copy is still on this phone.`
+      : `Saved on this phone${what}. It will send by itself when you have internet. Open this page again when you have signal.`}</p>
+    ${materialBlock(a)}
+    <div class="queued-actions">
+      <button type="button" class="secondary" data-outbox-send="${esc(q.id)}">${failed ? "Try again" : "Send now"}</button>
+      <button type="button" class="secondary" data-outbox-remove="${esc(q.id)}">Remove saved copy</button>
+    </div>`;
+}
+
+// Queued-card buttons (one delegated listener; cards re-render often).
+el("assignments-list")?.addEventListener("click", async (e) => {
+  const sendBtn = e.target.closest("[data-outbox-send]");
+  const removeBtn = e.target.closest("[data-outbox-remove]");
+  if (!sendBtn && !removeBtn) return;
+  if (readOnlyBlocked()) return;
+  const id = (sendBtn || removeBtn).dataset.outboxSend || (sendBtn || removeBtn).dataset.outboxRemove;
+  const item = await outboxGet(id).catch(() => null);
+  if (!item || item.uid !== currentUser?.uid) { loadEverything().catch(() => {}); return; }
+  if (removeBtn) {
+    const mayArrive = inflightWrites.has(id);
+    if (!confirm(mayArrive
+      ? "Remove the copy saved on this phone? It already started sending, so it may still reach your teacher when you're back online."
+      : "Remove the copy saved on this phone? It was not sent, so your teacher won't get it.")) return;
+    await outboxDelete(id).catch(() => {});
+    toast("Saved copy removed.");
+    loadEverything().catch(showConnectionError);
+    return;
+  }
+  sendBtn.disabled = true;
+  sendBtn.textContent = "Sending...";
+  if (item.status === "failed") { item.status = "pending"; item.attempts = 0; await outboxPut(item).catch(() => {}); }
+  if (navigator.onLine === false) {
+    toast("Still offline. It will send by itself when you're back online.");
+    loadEverything().catch(() => {});
+    return;
+  }
+  await flushOutbox();
+  loadEverything().catch(() => {});
+});
+
+// iPhone Safari (not installed to the Home Screen) deletes a site's saved data
+// after 7 days without a visit - warn once per page while work is waiting.
+function maybeShowHomeScreenTip() {
+  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent);
+  const installed = window.navigator.standalone === true || window.matchMedia?.("(display-mode: standalone)").matches;
+  if (!ios || installed || isLmsApp() || !queuedByAssignment.size || el("home-screen-tip")) return;
+  if (sessionStorage.getItem("lms.homeTipDismissed")) return;
+  const tip = document.createElement("div");
+  tip.id = "home-screen-tip";
+  tip.className = "get-app-banner";
+  tip.innerHTML = `<span>&#128241; Add this app to your Home Screen (Share &rarr; Add to Home Screen) so your saved work isn't deleted.</span>
+    <button type="button" class="secondary" id="home-screen-tip-ok">OK</button>`;
+  document.querySelector("main")?.prepend(tip);
+  el("home-screen-tip-ok").addEventListener("click", () => {
+    sessionStorage.setItem("lms.homeTipDismissed", "1");
+    tip.remove();
   });
 }
 
@@ -2780,8 +3084,11 @@ function studentIsBusy() {
   const active = document.activeElement;
   if (active && active.matches?.("input, textarea, select") && active.closest("main")) return true;
   if ([...pendingPhotos.values()].some((p) => p && p.length)) return true;
+  // A box counts only if the student changed it: a code box pre-filled with
+  // starter code (value === defaultValue) is not "typing".
   return [...(el("assignments-list")?.querySelectorAll("input, textarea") || [])].some((f) =>
-    f.type === "file" ? f.files?.length : (f.type !== "checkbox" && f.type !== "radio" && f.type !== "hidden" && f.value.trim()));
+    f.type === "file" ? f.files?.length : (f.type !== "checkbox" && f.type !== "radio" && f.type !== "hidden"
+      && f.value.trim() && f.value !== f.defaultValue));
 }
 
 function showNewWorkNotice() {
@@ -2896,8 +3203,36 @@ guardPage("student").then(async (user) => {
       await firstLoad();
       if (await invitesP) await firstLoad();
       applyPendingJoinCode();
+      startOutbox();
     }
   } catch (err) {
     showConnectionError(err);
+    if (!viewCtx) startOutbox();
   }
 });
+
+// Offline submit: send saved work now and whenever the connection returns or
+// the student comes back to the page (iPhones never send in the background).
+let outboxStarted = false;
+function startOutbox() {
+  if (outboxStarted || viewCtx) return;
+  outboxStarted = true;
+  requestPersistentStorage();
+  window.addEventListener("online", async () => {
+    // Firestore backs off after failed connects (up to a minute) and keeps
+    // answering reads from its cache meanwhile. Restarting its network on the
+    // browser's "online" event reconnects at once; queued writes are kept.
+    if (offlineMode || queuedByAssignment.size) {
+      try { await disableNetwork(db); await enableNetwork(db); } catch (e) { console.warn("Firestore reconnect failed:", e); }
+    }
+    flushOutbox();
+  });
+  window.addEventListener("offline", () => {
+    if (!offlineMode && queuedByAssignment.size === 0) return;
+    toast("You're offline. Work you submit is saved on this phone.");
+  });
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") flushOutbox();
+  });
+  flushOutbox();
+}

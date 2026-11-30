@@ -79,3 +79,7 @@ when needed. Read before editing this area; add new notes for this area here.
 - Real-time listeners (`onSnapshot`) only for the student's own class docs
   (new-work detection, see "Student assignment cache" below); everything else
   refreshes on load/action.
+- **Offline mode** (`docs/design-notes/offline-submit.md`): when the student
+  page opens with no internet it reads the caches whatever their age, runs no
+  reads, starts no listeners and writes no cache. Each outbox send that
+  succeeds still calls `afterOwnSubmissionWrite()`.
