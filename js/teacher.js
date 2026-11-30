@@ -1,6 +1,6 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig } from "./shared.js?v=2";
-import { guardPage, signOutUser } from "./auth.js?v=9";
+import { guardPage, signOutUser } from "./auth.js?v=10";
 import {
   collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, serverTimestamp, increment,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -21,6 +21,7 @@ import { loadBank, weeksOf, toAssignmentFields } from "./activity-bank.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
 import { setScreenshotBlock } from "./app-bridge.js?v=4";
+import { showOfflineBadge, tsMillis } from "./outbox.js?v=2";
 import { codeBlockHtml, highlightWithin } from "./highlight.js?v=1";
 import { ttlForKey, STRUCTURE_KEYS, MISSING_TTL_MS, subjectShown, patchedDoc, approvedHeadcount } from "./teacher-reads.js?v=2";
 
@@ -4793,6 +4794,7 @@ async function loadSubmissions(opts = {}) {
       <button type="button" class="secondary" data-edit-sub-name="${d.id}" data-uid="${escAttr(s.studentUID || "")}" data-raw="${escAttr(s.studentName || "")}" style="margin-left:0.4rem;">Edit name</button>
       <span class="status-${escAttr(s.status)}"> — ${escAttr(s.status)}</span>
       ${s.resubmitRequested ? ' <span class="status-pending">redo requested</span>' : ""}
+      ${offlineBadgeHtml(s)}
       ${perStudent.get(s.studentUID) > 1 ? ' <span class="status-returned" title="This student has more than one submission for this assignment. Check the older one for a late-resubmission penalty (returned count) before grading.">⚠ duplicate submission</span>' : ""}
       ${quizBlock}
       ${quiz ? "" : codeBlock}
@@ -6546,3 +6548,16 @@ guardPage("teacher").then(async (user) => {
     showConnectionError(err);
   }
 });
+
+
+// "Saved offline · sent <date>" on a submission the student made with no
+// internet that reached the server later (js/student.js flushOutbox). The
+// press time is phone time (can be wrong); the sent time is the server's.
+// Lateness stays the teacher's call - nothing is excused automatically.
+function offlineBadgeHtml(s) {
+  if (!showOfflineBadge(s)) return "";
+  const fmt = (ms) => new Date(ms).toLocaleString("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  const sent = fmt(tsMillis(s.syncedAt));
+  const pressed = Number(s.submittedAt) ? fmt(Number(s.submittedAt)) : "unknown";
+  return ` <span class="offline-badge" title="Pressed Submit ${escAttr(pressed)} (phone time). Sent ${escAttr(sent)} (server time).">&#128244; Saved offline · sent ${escAttr(sent)}</span>`;
+}

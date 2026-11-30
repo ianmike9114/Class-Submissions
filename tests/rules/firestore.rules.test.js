@@ -725,3 +725,37 @@ describe("unauthenticated access is denied", () => {
     await assertFails(getDoc(doc(anon(), "submissions", "subA_stud1")));
   });
 });
+
+// Offline submit (js/student.js flushOutbox): a submission sent after the
+// connection came back carries savedOffline + syncedAt (server time), so the
+// teacher sees "Saved offline · sent <date>". Nothing else is unlocked.
+describe("submissions: offline-submit fields", () => {
+  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", status: "pending", link: "https://x.y", submittedAt: 1 };
+  it("allows savedOffline + syncedAt (server time) on create", async () => {
+    const db = ctxFor("student9", "s9@x.com");
+    await assertSucceeds(setDoc(doc(db, "submissions", "a1_student9"), { ...base, savedOffline: true, syncedAt: serverTimestamp() }));
+  });
+  it("denies a client-chosen syncedAt or a non-true savedOffline on create", async () => {
+    const db = ctxFor("student9", "s9@x.com");
+    await assertFails(setDoc(doc(db, "submissions", "a1_student9"), { ...base, savedOffline: true, syncedAt: 123 }));
+    await assertFails(setDoc(doc(db, "submissions", "a1_student9"), { ...base, savedOffline: "yes", syncedAt: serverTimestamp() }));
+  });
+  it("allows the offline fields on a student's pending update, server time only", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "submissions", "a1_student9"), base);
+    });
+    const db = ctxFor("student9", "s9@x.com");
+    const ref = doc(db, "submissions", "a1_student9");
+    await assertFails(updateDoc(ref, { link: "https://z", status: "pending", submittedAt: 2, savedOffline: true, syncedAt: 5 }));
+    await assertSucceeds(updateDoc(ref, { link: "https://z", status: "pending", submittedAt: 2, savedOffline: true, syncedAt: serverTimestamp() }));
+    // A later online edit leaves the old syncedAt untouched - still allowed.
+    await assertSucceeds(updateDoc(ref, { link: "https://w", status: "pending", submittedAt: 3 }));
+  });
+  it("a graded submission still can't be changed, offline fields or not", async () => {
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      await setDoc(doc(ctx.firestore(), "submissions", "a1_student9"), { ...base, status: "published", finalGrade: { score: 9 } });
+    });
+    const db = ctxFor("student9", "s9@x.com");
+    await assertFails(updateDoc(doc(db, "submissions", "a1_student9"), { link: "https://z", status: "pending", submittedAt: 2, savedOffline: true, syncedAt: serverTimestamp() }));
+  });
+});

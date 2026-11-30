@@ -5,7 +5,9 @@
  * lives in Firestore/Auth and whose deployed JS/CSS are cache-busted with
  * manual ?v=N. Two hard rules make it safe:
  *
- *  1. It ONLY handles same-origin GET requests. Anything cross-origin
+ *  1. It ONLY handles same-origin GET requests (plus one exception: the
+ *     version-pinned Firebase SDK files on gstatic.com, see SDK_PREFIX below,
+ *     so a student can open the app offline). Anything cross-origin
  *     (Firestore firestore.googleapis.com, Auth identitytoolkit/securetoken,
  *     Firebase SDK on gstatic.com, Google Fonts, accounts.google.com GSI) is
  *     left completely untouched - the fetch handler returns without calling
@@ -22,7 +24,7 @@
  * activate handler deletes every cache that isn't the current one.
  */
 
-const CACHE_NAME = "class-submissions-v53";
+const CACHE_NAME = "class-submissions-v54";
 
 self.addEventListener("install", () => {
   // Activate this worker as soon as it's installed, don't wait for old tabs
@@ -49,6 +51,13 @@ self.addEventListener("fetch", (event) => {
   // else so Firestore/Auth/CDN/font requests behave exactly as without a SW.
   if (req.method !== "GET") return;
   const url = new URL(req.url);
+  // The Firebase SDK files are pinned to one version in their URL, so their
+  // contents never change: cache-first is safe, and without them the app
+  // cannot even start offline (offline submit, js/outbox.js).
+  if (req.url.startsWith(SDK_PREFIX)) {
+    event.respondWith(cacheFirst(req));
+    return;
+  }
   if (url.origin !== self.location.origin) return;
   // version.json is the stale-page check (js/student.js): never serve it from
   // cache, or a stale page could never learn it is stale.
@@ -56,6 +65,17 @@ self.addEventListener("fetch", (event) => {
 
   event.respondWith(networkFirst(req, event));
 });
+
+const SDK_PREFIX = "https://www.gstatic.com/firebasejs/10.12.2/";
+
+async function cacheFirst(req) {
+  const cache = await caches.open(CACHE_NAME);
+  const cached = await cache.match(req);
+  if (cached) return cached;
+  const fresh = await fetch(req);
+  if (fresh && fresh.ok && fresh.type === "cors") cache.put(req, fresh.clone());
+  return fresh;
+}
 
 // Network-first, but a hung connection (weak signal) no longer blocks forever:
 // if the network has not answered in NETWORK_TIMEOUT_MS and a cached copy

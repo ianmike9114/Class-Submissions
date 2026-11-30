@@ -1733,3 +1733,18 @@ body.quiz-open { overflow: hidden; }
 .code-stdin { font-family: var(--font-mono); }
 
 .instructions-text { white-space: pre-line; }
+
+/* ---------- Offline submit (js/outbox.js, js/student.js) ---------- */
+/* "You're offline" bar and the iPhone Home Screen tip sit inside <main>,
+   like #new-work-notice. */
+#offline-bar, #home-screen-tip { margin: 0 0 0.75rem; }
+.chip-queued { color: var(--secondary-foreground); background: var(--secondary); border: 1px dashed var(--border); }
+.chip-failed { color: var(--destructive); background: transparent; border: 1px solid color-mix(in oklch, var(--destructive) 40%, transparent); }
+.queued-note { margin: 0.5rem 0 0; }
+.queued-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.queued-actions button { width: auto; min-height: 44px; margin: 0; }
+/* Teacher's submission card: "Saved offline · sent <date>" (js/teacher.js). */
+.offline-badge {
+  font-size: 0.75rem; font-weight: 500; padding: 0.1rem 0.45rem;
+  border-radius: var(--radius-md); border: 1px solid var(--border); color: var(--muted-foreground);
+}

@@ -38,7 +38,10 @@ export const SUB_PREFIX = "lms.subCache.";
 // subjects + term settings behind getHiddenSectionIds() (30 min).
 export const TERM_CACHE_TTL_MS = 30 * 60 * 1000;
 export const TERM_PREFIX = "lms.termCache.";
-const ALL_PREFIXES = [PREFIX, SUB_PREFIX, TERM_PREFIX];
+// Last good enrollments list + hidden class ids, so the dashboard can open
+// with no internet (offline mode in js/student.js loadEverything()).
+export const OFFLINE_PREFIX = "lms.offlineSnap.";
+const ALL_PREFIXES = [PREFIX, SUB_PREFIX, TERM_PREFIX, OFFLINE_PREFIX];
 
 export function readStore(prefix, uid, storage = globalThis.localStorage) {
   try {
