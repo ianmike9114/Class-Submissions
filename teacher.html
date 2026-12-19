@@ -104,6 +104,13 @@
       </form>
       <p id="settings-message" class="muted"></p>
 
+      <details id="error-inbox" class="hidden" style="margin-bottom:1rem;">
+        <summary style="cursor:pointer;"><h2 style="display:inline;">Error inbox</h2></summary>
+        <p class="muted">Errors students and teachers hit in their browser. Newest 50.</p>
+        <button type="button" id="error-inbox-clear" class="danger hidden">Clear shown</button>
+        <div id="error-inbox-list"></div>
+      </details>
+
       <div id="admin-teachers-section" class="hidden">
         <h2>Teacher accounts</h2>
         <p class="muted">Add a teacher's Gmail to give them their own isolated dashboard on this site. Removing one revokes access immediately - their existing classes are kept, not deleted.</p>
@@ -592,7 +599,11 @@
     <button type="button" id="photo-lightbox-close" aria-label="Close preview">&times;</button>
   </div>
 
-  <script type="module" src="js/teacher.js?v=132"></script>
+  <script type="module">
+    import { initErrorReport } from "./js/error-report.js?v=2";
+    initErrorReport({ page: "teacher", role: "teacher" });
+  </script>
+  <script type="module" src="js/teacher.js?v=133"></script>
 
   <!-- PWA: register the service worker (see sw.js). Failure swallowed. -->
   <script>

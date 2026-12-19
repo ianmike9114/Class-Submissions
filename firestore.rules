@@ -382,5 +382,37 @@ service cloud.firestore {
                             || (request.resource.data.doneMaterials is list && request.resource.data.doneMaterials.size() < 1000)));
       allow delete: if canActAsOwner(resource.data);
     }
+
+    // ---------- clientErrors (browser error inbox) ----------
+    // Any signed-in user may report an error stamped with their own uid/email
+    // and the server time. Only super admins can read or delete; never edited.
+    // Optional fields may be absent (the .get() defaults), but not null.
+    match /clientErrors/{id} {
+      allow create: if isSignedIn()
+                    && request.resource.data.keys().hasOnly([
+                         'message', 'stack', 'page', 'source', 'line', 'col', 'uid', 'email',
+                         'role', 'userAgent', 'appVersion', 'createdAt'
+                       ])
+                    && request.resource.data.uid == request.auth.uid
+                    && request.resource.data.email == request.auth.token.email
+                    && request.resource.data.createdAt == request.time
+                    && request.resource.data.message is string
+                    && request.resource.data.message.size() <= 500
+                    && request.resource.data.get('stack', '') is string
+                    && request.resource.data.get('stack', '').size() <= 2000
+                    && request.resource.data.get('page', '') is string
+                    && request.resource.data.get('page', '').size() <= 300
+                    && request.resource.data.get('source', '') is string
+                    && request.resource.data.get('source', '').size() <= 300
+                    && request.resource.data.get('userAgent', '') is string
+                    && request.resource.data.get('userAgent', '').size() <= 300
+                    && request.resource.data.get('role', '') is string
+                    && request.resource.data.get('role', '').size() <= 50
+                    && request.resource.data.get('appVersion', '') is string
+                    && request.resource.data.get('appVersion', '').size() <= 50
+                    && request.resource.data.get('line', 0) is int
+                    && request.resource.data.get('col', 0) is int;
+      allow read, delete: if isSuperAdmin();
+    }
   }
 }

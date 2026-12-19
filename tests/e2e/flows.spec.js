@@ -5,11 +5,12 @@
 // localhost). Sign-in uses the Auth emulator's fake Google tokens.
 
 import { test, expect } from "@playwright/test";
-import { seedTeacher, resetData, blockProduction, trackPageErrors, signIn } from "./helpers.js";
+import { seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
 const TEACHER2 = "teacher.two@test.com";
 const STUDENT = "juan.student@test.com";
+const SUPER = "super.admin@test.com"; // made up; exists only on the emulator
 
 test.describe.configure({ mode: "serial" });
 // Multi-page flows (two signed-in users, several screens) need more than
@@ -707,4 +708,45 @@ test("a second open tab does not knock the first tab back to the login page", as
   await expect(page).toHaveURL(/student\.html/);
   await tab2.close();
   expect(errors, errors.join(" | ")).toEqual([]);
+});
+
+test("a page error on student.html reaches the super admin's Error inbox only", async ({ page, browser }) => {
+  await signIn(page, STUDENT, "Juan Dela Cruz");
+  await page.waitForURL(/student\.html/);
+  await expect(page.locator("#sign-out")).toBeVisible();
+  await page.evaluate(() => { setTimeout(() => { throw new Error("E2E inbox boom <b>x</b>"); }); });
+  await page.waitForTimeout(1500);
+
+  await allowSuperAdminInRules(SUPER);
+  const open = async (email, name) => {
+    const ctx = await browser.newContext({ serviceWorkers: "block" });
+    const p = await ctx.newPage();
+    await blockProduction(p);
+    await addSuperAdmin(p, SUPER);
+    p.on("dialog", (d) => d.accept());
+    await signIn(p, email, name);
+    await p.waitForURL(/teacher\.html/);
+    await expect(p.locator("#role-badge")).toHaveText(/Admin|Teacher/);
+    await p.locator("#toggle-settings").click();
+    await expect(p.locator("#settings-panel")).toBeVisible();
+    return { ctx, p };
+  };
+
+  const admin = await open(SUPER, "Admin Fake");
+  await admin.p.locator("#error-inbox > summary").click();
+  const row = admin.p.locator(".error-row", { hasText: "E2E inbox boom" });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("<b>x</b>"); // shown as text, never as markup
+  await expect(row).toContainText("student");
+  await expect(row).toContainText(STUDENT);
+  await row.locator("summary").click();
+  await expect(row.locator("pre")).toBeVisible();
+  await admin.p.locator("#error-inbox-clear").click();
+  await expect(admin.p.locator(".error-row")).toHaveCount(0);
+  await expect(admin.p.locator("#error-inbox-list")).toContainText("No errors");
+  await admin.ctx.close();
+
+  const teacher = await open(TEACHER, "Teacher One");
+  await expect(teacher.p.locator("#error-inbox")).toBeHidden();
+  await teacher.ctx.close();
 });

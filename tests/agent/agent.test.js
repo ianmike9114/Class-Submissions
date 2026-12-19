@@ -1,6 +1,7 @@
 // Tests for tools/lms-agent against the Firestore EMULATOR only (never live).
 // The suite refuses to run without FIRESTORE_EMULATOR_HOST (guard below).
-import { mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -295,5 +296,132 @@ describe("drive-upload", () => {
   it("gives a setup hint when rclone is missing", async () => {
     const exec = async () => { const e = new Error("x"); e.code = "ENOENT"; throw e; };
     await expect(upload.uploadToDrive({ ...base, kind: "module", exec })).rejects.toThrow(/rclone not found/);
+  });
+});
+
+describe("backup (read-only, all teachers)", () => {
+  let backup;
+  beforeAll(async () => { backup = await import("../../tools/lms-agent/backup.mjs"); });
+
+  const COLS = ["teachers", "subjects", "sections", "assignments", "enrollments", "quizKeys", "masterLists", "settings", "submissions"];
+  const now = new Date(2026, 11, 20, 20, 0);
+  const seed = async () => {
+    for (const [id, email] of [["subj1", OWNER], ["subjX", OTHER]]) {
+      await db.collection("teachers").doc(email).set({ addedAt: 1 });
+      await db.collection("subjects").doc(id).set({ name: `Subject ${id}`, ownerEmail: email });
+    }
+    await db.collection("assignments").doc("asX").set({ sectionId: "secX", subjectId: "subjX", title: "Other Act", totalPoints: 10, ownerEmail: OTHER });
+    await db.collection("quizKeys").doc("as1").set({ answers: [1], ownerEmail: OWNER });
+    await db.collection("masterLists").doc("ml1").set({ name: "List", students: [], ownerEmail: OWNER });
+    await db.collection("settings").doc(OWNER).set({ currentTerm: "2", geminiApiKey: "fake-g", nested: { groqApiKey: "fake-q" }, ownerEmail: OWNER });
+    await sub("s1", {
+      status: "published", finalGrade: { score: 45, feedback: "ok" }, publishedAt: new Date(2026, 11, 1, 12).getTime(),
+      photoPages: ["data:image/png;base64,AAAA"], photoData: "data:x", code: "class A {}", codeOutput: "out", quizLog: [1], aiDraft: { s: 1 },
+    });
+    await sub("sX", { assignmentId: "asX", studentUID: "stuX", studentName: '=Fake, "Two"', ownerEmail: OTHER });
+  };
+  const snapshot = async () => {
+    const out = {};
+    for (const c of COLS) for (const d of (await db.collection(c).get()).docs) out[`${c}/${d.id}`] = d.updateTime.toMillis() + "." + d.updateTime.nanoseconds;
+    return out;
+  };
+
+  it("writes both teachers to grades.csv (BOM) and data.json without heavy or key fields", async () => {
+    await seed();
+    const dir = tmp();
+    const r = await backup.runBackup({ dir, now });
+    expect(r.outPath).toBe(join(dir, "2026-12-20"));
+    const csv = readFileSync(join(r.outPath, "grades.csv"), "utf8");
+    expect(csv.charCodeAt(0)).toBe(0xfeff);
+    const lines = csv.slice(1).trim().split("\r\n");
+    expect(lines[0]).toBe("Teacher email,Subject,Section,Assignment,Student name,Score,Total points,Status,Published date");
+    expect(lines).toContain(`${OWNER},Subject subj1,A,Act 1,Stu One,45,50,published,2026-12-01`);
+    // formula-looking text is neutralised for Excel; quotes and commas are escaped
+    expect(lines).toContain(`${OTHER},Subject subjX,X,Other Act,"'=Fake, ""Two""",,10,pending,`);
+
+    const raw = readFileSync(join(r.outPath, "data.json"), "utf8");
+    for (const f of ["photoPages", "photoData", "codeOutput", "\"code\"", "quizLog", "aiDraft", "geminiApiKey", "groqApiKey", "fake-g", "fake-q", "base64"]) expect(raw).not.toContain(f);
+    const data = JSON.parse(raw);
+    expect(Object.keys(data).sort()).toEqual([...COLS].sort());
+    expect(data.submissions.s1.finalGrade.score).toBe(45);
+    expect(data.sections.secX.sectionName).toBe("X");
+    expect(data.quizKeys.as1.answers).toEqual([1]);
+    expect(data.settings[OWNER].currentTerm).toBe("2");
+    expect(r.counts).toMatchObject({ teachers: 2, submissions: 2, masterLists: 1 });
+    expect(r.reads).toBe(Object.values(r.counts).reduce((a, n) => a + Math.max(n, 1), 0));
+  });
+
+  it("adds one row per recorded manual exam score", async () => {
+    await seed();
+    await db.collection("sections").doc("sec1").update({ manualExams: { summative1: 30, termExam: 50 } });
+    await db.collection("enrollments").doc("en1").update({ studentName: "Stu One", manualScores: { summative1: 27.5, termExam: 0 } });
+    await db.collection("enrollments").doc("enX").set({ studentUID: "stuX", studentName: "Fake Two", sectionId: "secX", ownerEmail: OTHER, manualScores: { summative2: 8 } });
+    const r = await backup.runBackup({ dir: tmp(), now });
+    const lines = readFileSync(join(r.outPath, "grades.csv"), "utf8").trim().split("\r\n");
+    expect(lines.filter((l) => l.endsWith(",exam,")).sort()).toEqual([
+      `${OTHER},Subject subjX,X,Summative 2,Fake Two,8,,exam,`,
+      `${OWNER},Subject subj1,A,Summative 1,Stu One,27.5,30,exam,`,
+      `${OWNER},Subject subj1,A,Term Exam,Stu One,0,50,exam,`,
+    ]);
+  });
+
+  it("leaves the earlier files whole when a same-day rerun fails", async () => {
+    await seed();
+    const dir = tmp();
+    const out = join(dir, "2026-12-20");
+    mkdirSync(join(out, "data.json.tmp"), { recursive: true }); // makes the second write fail
+    writeFileSync(join(out, "grades.csv"), "old csv");
+    writeFileSync(join(out, "data.json"), "old json");
+    await expect(backup.runBackup({ dir, now })).rejects.toThrow();
+    expect(readFileSync(join(out, "grades.csv"), "utf8")).toBe("old csv");
+    expect(readFileSync(join(out, "data.json"), "utf8")).toBe("old json");
+    expect(readdirSync(out).sort()).toEqual(["data.json", "data.json.tmp", "grades.csv"]);
+  });
+
+  it("a same-day rerun replaces both files and leaves no temp files", async () => {
+    await seed();
+    const dir = tmp();
+    await backup.runBackup({ dir, now });
+    const r = await backup.runBackup({ dir, now });
+    expect(readdirSync(r.outPath).sort()).toEqual(["data.json", "grades.csv"]);
+  });
+
+  it("changes no Firestore doc", async () => {
+    await seed();
+    const before = await snapshot();
+    await backup.runBackup({ dir: tmp(), now });
+    expect(await snapshot()).toEqual(before);
+  });
+
+  it("source has no write calls, FieldValue or assertOwned()", () => {
+    const src = readFileSync("tools/lms-agent/backup.mjs", "utf8").replace(/^\s*\/\/.*$/gm, "");
+    expect(src).not.toMatch(/\.(set|update|delete|add|create|batch|bulkWriter|recursiveDelete|runTransaction)\s*\(|FieldValue|assertOwned/);
+  });
+
+  it("keeps the newest 12 dated folders and ignores everything else", async () => {
+    await seed();
+    const dir = tmp();
+    const old = Array.from({ length: 13 }, (_, i) => `2025-01-${String(i + 1).padStart(2, "0")}`);
+    for (const n of [...old, "notes", "2024-01-01-keep"]) mkdirSync(join(dir, n));
+    writeFileSync(join(dir, "2024-01-01"), "a file, not a folder");
+    await backup.runBackup({ dir, now });
+    expect(readdirSync(dir).sort()).toEqual([...old.slice(2), "2026-12-20", "notes", "2024-01-01-keep", "2024-01-01"].sort());
+  });
+
+  it("--dry-run prints counts and writes nothing", async () => {
+    await seed();
+    const dir = tmp();
+    const out = execFileSync(process.execPath, ["tools/lms-agent/backup.mjs", "--dry-run"], { env: { ...process.env, LMS_BACKUP_DIR: dir }, encoding: "utf8" });
+    expect(out).toMatch(/submissions: 2/);
+    expect(out).toMatch(/dry run/i);
+    expect(readdirSync(dir)).toEqual([]);
+  });
+
+  it("exits non-zero when the backup folder cannot be written", async () => {
+    const file = join(tmp(), "not-a-folder");
+    writeFileSync(file, "x");
+    const r = spawnSync(process.execPath, ["tools/lms-agent/backup.mjs"], { env: { ...process.env, LMS_BACKUP_DIR: file }, encoding: "utf8" });
+    expect(r.status).toBe(1);
+    expect(r.stderr).toMatch(/Backup failed/);
   });
 });

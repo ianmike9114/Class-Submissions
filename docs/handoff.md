@@ -27,10 +27,10 @@ Nothing deployed or merged without ian.
 ### Tickets
 | ID | Agent | Status | Depends on |
 |---|---|---|---|
-| T1 | engineer | todo | - |
-| T2 | engineer | todo | - |
-| T3 | engineer | todo | T2 (for emulator test of the viewer; code can be written in parallel) |
-| T4 | qa-tester | todo | T1, T2, T3 |
+| T1 | engineer | done | - |
+| T2 | engineer | done | - |
+| T3 | engineer | done | T2 (for emulator test of the viewer; code can be written in parallel) |
+| T4 | qa-tester | done | T1, T2, T3 |
 
 T1 and T2 touch different files and can run at the same time. T3 touches html/js files only.
 
@@ -109,28 +109,24 @@ T1 and T2 touch different files and can run at the same time. T3 touches html/js
   Failures become tickets.
 
 ### After the PR is approved (ian)
+0. `npm run backup` needs user env vars `LMS_ADMIN_KEY` and `LMS_OWNER_EMAIL`; run the schedule script from
+   the main repo, not a worktree. Backup does not include photos, code, submissionAttempts,
+   quizAttempts, invites or joinCodes.
 1. `firebase deploy --only firestore:rules` (T2) — before merging T3's code.
 2. Merge the PR (Vercel deploys `main`).
 3. Run `npm run backup` once by hand, check `G:\My Drive\LMS Backups\`, then run
    `tools/lms-agent/backup-schedule.ps1` to schedule it.
 
 ## Now
-- Last updated: 2026-11-24
-- Branch: `main` (last commit 2026-11-18: Print chip on assignment rows, gemini.js cache-buster)
-- Committed: **no**. 44 uncommitted changes on `main`, mostly the `LAC-Session-TLE/` rework (old files
-  deleted, new numbered set untracked), plus `.claude/Skills/lac-session-docs`, `.claude/Skills/docx-layout-check/`,
-  `.claude/launch.json`, `docs/design-notes/ios-app-plan.md` and this file.
-- Open worktrees under `.claude/worktrees/` (11), some possibly stale: grader-lenient-rule, module-term-week,
-  lms-app-issues-improvements, phase4-ux, sync-github-local, and others.
-- State: web app and Android app live. iPhone app planned, not started.
+- Last updated: 2026-12-19
+- Branch: `claude/phase-a-safety-net-8f038e` (Phase A built; PR #114 open to `main`; not merged, rules not deployed).
+- Proof: `docs/test-report.md`.
 
 ## Next
-1. Decide what to do with the uncommitted `LAC-Session-TLE/` changes on `main` (commit on a branch, or
-   move them out of the LMS repo, since they aren't LMS code).
-2. Commit `docs/design-notes/ios-app-plan.md` and this handoff.
-3. Clean up merged or stale worktrees (`git worktree list`, check each branch before removing).
-4. iPhone app: when ready, run the `orchestrator` skill on Phase 1 of `docs/design-notes/ios-app-plan.md`
-   (branch `feat/ios-app`).
+1. ian reviews PR #114, then follow "After the PR is approved" above.
+2. Optional: fix test-harness flakiness (Playwright's `python -m http.server` refuses connections under load;
+   emulators stay running after a suite and block :8080).
+3. Older items still open: clean up stale worktrees; iPhone app (`docs/design-notes/ios-app-plan.md`).
 
 ## Open questions for ian
 - iPhone distribution after testing: school fee waiver, $99/year, or keep iPhone students on the PWA?
@@ -138,6 +134,7 @@ T1 and T2 touch different files and can run at the same time. T3 touches html/js
 
 ## Log
 <!-- newest first, one or two lines per session -->
+- 2026-12-19: Built Phase A (T1-T4). Unit 204, rules 95, agent 35, e2e 6, e2e:flows 17 passed (two one-off flakes passed on rerun; agent suite run on port 8180).
 - 2026-12-19: Roadmap (`LMS_REVIEW.md`, PR #112 merged). Planned Phase A (backup + error inbox), tickets T1-T4 above; not built yet.
 - 2026-11-25: Adopted the shadcn look on branch `feat/shadcn-look` (not committed, not deployed): style.css tokens + light/dark mode,
   `js/theme.js` toggle (teacher topbar, student header), Geist font, DESIGN_SYSTEM.md rewritten, css v63 / teacher.js v127 / sw v49.

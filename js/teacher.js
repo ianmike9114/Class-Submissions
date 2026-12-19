@@ -2,7 +2,7 @@ import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig } from "./shared.js?v=2";
 import { guardPage, signOutUser } from "./auth.js?v=9";
 import {
-  collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, serverTimestamp, increment,
+  collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, orderBy, limit, serverTimestamp, increment,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
@@ -6164,6 +6164,49 @@ el("settings-form").addEventListener("submit", (e) => {
   el("settings-message").textContent = "Saved (kept in this browser only).";
 });
 
+// ---------- Error inbox (super admins only; js/error-report.js writes it) ----------
+// Read only when the card is opened: no listener, nothing on page load.
+let shownErrorRefs = [];
+
+async function loadErrorInbox() {
+  const list = el("error-inbox-list");
+  const clear = el("error-inbox-clear");
+  clear.classList.add("hidden");
+  list.innerHTML = '<p class="muted">Loading...</p>';
+  try {
+    const snap = await getDocs(query(collection(db, "clientErrors"), orderBy("createdAt", "desc"), limit(50)));
+    shownErrorRefs = snap.docs.map((d) => d.ref);
+    clear.classList.toggle("hidden", snap.empty);
+    // Any signed-in user can write these docs, so every value is escaped.
+    list.innerHTML = snap.docs.map((d) => {
+      const r = d.data();
+      const where_ = r.source ? `<div class="muted">${escAttr(r.source)}${r.line ? `:${escAttr(r.line)}` : ""}</div>` : "";
+      return `<div class="error-row" style="border-top:1px solid var(--border); padding:0.6rem 0; overflow-wrap:anywhere;">
+        <div class="muted">${escAttr(r.createdAt?.toDate().toLocaleString() || "")} · ${escAttr(r.role || "unknown")} · ${escAttr(r.page || "")} · v${escAttr(r.appVersion || "?")}</div>
+        <div><strong>${escAttr(r.message)}</strong></div>
+        <div class="muted">${escAttr(r.email)}</div>
+        ${where_}
+        ${r.stack ? `<details><summary class="muted" style="cursor:pointer;">Stack</summary><pre style="white-space:pre-wrap; font-size:0.75rem;">${escAttr(r.stack)}</pre></details>` : ""}
+      </div>`;
+    }).join("") || '<p class="muted">No errors reported.</p>';
+  } catch (err) {
+    list.innerHTML = `<p class="muted">${escAttr(friendlyError(err))}</p>`;
+  }
+}
+
+el("error-inbox").addEventListener("toggle", () => { if (el("error-inbox").open) loadErrorInbox(); });
+el("error-inbox-clear").addEventListener("click", async () => {
+  if (!confirm(`Delete the ${shownErrorRefs.length} error report(s) shown?`)) return;
+  try {
+    const batch = writeBatch(db);
+    shownErrorRefs.forEach((ref) => batch.delete(ref));
+    await batch.commit();
+    await loadErrorInbox();
+  } catch (err) {
+    toast(friendlyError(err));
+  }
+});
+
 // ---------- Code Examples generator (teacher tool, uses own Gemini key) ----------
 el("codegen-form").addEventListener("submit", async (e) => {
   e.preventDefault();
@@ -6533,6 +6576,7 @@ guardPage("teacher").then(async (user) => {
   if (isAdmin) {
     el("admin-teachers-section").classList.remove("hidden");
     el("go-overview").classList.remove("hidden");
+    el("error-inbox").classList.remove("hidden");
     // "Apply to ALL teachers" checkbox stays hidden: the admin's own current
     // term is school-wide by default now (getAdminTermSetting).
     loadTeachers();

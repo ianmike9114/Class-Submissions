@@ -1,7 +1,8 @@
 # lms-agent (dev-only admin scripts)
 
 Local Node scripts the Module Publisher and Auto-Grader agents call. They use the Firebase
-Admin SDK, which **bypasses `firestore.rules`**; every script is locked to `LMS_OWNER_EMAIL`.
+Admin SDK, which **bypasses `firestore.rules`**; every script is locked to `LMS_OWNER_EMAIL`
+(one exception: the read-only `backup.mjs` reads all teachers).
 Not deployed. See `docs/design-notes/agents.md`.
 
 ## One-time setup (you do this yourself)
@@ -38,6 +39,18 @@ node tools/lms-agent/drive-upload.mjs --file module.docx --kind module|worksheet
 `returnCount` increment (no -10 penalty), archived under "Previous attempts"; undo reverts it.
 
 Answer keys (`--kind answer-key`) always go to `privatePath` and no share link is ever created.
+
+## Weekly backup (read-only, all teachers)
+
+```
+npm run backup               # writes <LMS_BACKUP_DIR>/<YYYY-MM-DD>/grades.csv and data.json
+npm run backup -- --dry-run  # reads and prints counts, writes nothing
+powershell -ExecutionPolicy Bypass -File tools/lms-agent/backup-schedule.ps1   # schedule Sundays 8 PM (asks Y first)
+```
+
+`LMS_BACKUP_DIR` defaults to `G:\My Drive\LMS Backups\` (Drive for desktop syncs it). The newest 12
+dated folders are kept. The backup holds student names and grades: keep that Drive folder private.
+Submitted photos and code are **not** backed up.
 
 ## Tests
 

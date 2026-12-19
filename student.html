@@ -129,7 +129,13 @@
     <button type="button" id="photo-lightbox-close" aria-label="Close preview">&times;</button>
   </div>
 
-  <script type="module" src="js/student.js?v=89"></script>
+  <script type="module">
+    import { initErrorReport } from "./js/error-report.js?v=2";
+    // ?asStudentUID= is a teacher's "View as student".
+    const role = new URLSearchParams(location.search).has("asStudentUID") ? "teacher" : "student";
+    initErrorReport({ page: "student", role });
+  </script>
+  <script type="module" src="js/student.js?v=90"></script>
 
   <!-- PWA: register the service worker (see sw.js). Failure swallowed. -->
   <script>
