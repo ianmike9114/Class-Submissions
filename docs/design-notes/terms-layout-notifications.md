@@ -103,3 +103,9 @@ excluded. 5 per group, then "Show all (N)"; hidden when empty. Zero extra reads.
 shows in two adjacent boxes. Styles `.attn-*` in `css/style.css` (stacks at 640px).
 
 `openAssignment()` switches to the Assignments tab first when `#assignments-panel` is hidden (a remembered `studentTab` of "quizzes"), so every Open/Resubmit jump shows its card.
+
+**Header dropdowns (bell, photo ZIPs, search).** They are `position:fixed` and
+placed from viewport coordinates, so `.topbar` must not get `backdrop-filter`,
+`filter` or `transform` (any of them makes the bar their containing block and
+pushes the panels off-screen; the blur lives on `.topbar::before`). Opening one
+bell closes the other.
