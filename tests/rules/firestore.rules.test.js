@@ -725,3 +725,96 @@ describe("unauthenticated access is denied", () => {
     await assertFails(getDoc(doc(anon(), "submissions", "subA_stud1")));
   });
 });
+
+describe("clientErrors: error inbox (super admin reads only)", () => {
+  const stud = () => ctxFor("student1", "s1@x.com");
+  const boss = () => ctxFor("admin1", SUPER_ADMIN);
+  const base = (extra = {}) => ({
+    message: "TypeError: x is undefined",
+    uid: "student1",
+    email: "s1@x.com",
+    createdAt: serverTimestamp(),
+    ...extra,
+  });
+  const full = (extra = {}) => base({
+    stack: "at foo (student.js:1:2)",
+    page: "student.html",
+    source: "https://example.com/js/student.js",
+    line: 1,
+    col: 2,
+    role: "student",
+    userAgent: "FakeAgent/1.0",
+    appVersion: "1",
+    ...extra,
+  });
+  const create = (data) => setDoc(doc(stud(), "clientErrors", "e1"), data);
+  const seed = () => testEnv.withSecurityRulesDisabled((ctx) =>
+    setDoc(doc(ctx.firestore(), "clientErrors", "e1"), { message: "boom", uid: "student1" }));
+
+  it("student can create a doc with every listed field", async () => {
+    await assertSucceeds(create(full()));
+  });
+  it("student can create a doc with the optional fields absent", async () => {
+    await assertSucceeds(create(base()));
+  });
+  it("strings exactly at their limits are accepted", async () => {
+    await assertSucceeds(create(full({
+      message: "m".repeat(500), stack: "s".repeat(2000), page: "p".repeat(300),
+      source: "c".repeat(300), userAgent: "u".repeat(300),
+    })));
+  });
+  it("anon cannot create", async () => {
+    await assertFails(setDoc(doc(anon(), "clientErrors", "e1"), base()));
+  });
+  it("cannot create with another uid or email", async () => {
+    await assertFails(create(base({ uid: "student2" })));
+    await assertFails(create(base({ email: "s2@x.com" })));
+  });
+  it("cannot create with an extra field", async () => {
+    await assertFails(create(base({ extra: "x" })));
+  });
+  it("cannot create with a client-set or missing createdAt", async () => {
+    await assertFails(create(base({ createdAt: new Date(2020, 0, 1) })));
+    const { createdAt, ...noTime } = base();
+    await assertFails(create(noTime));
+  });
+  it("cannot create without a message", async () => {
+    const { message, ...noMessage } = base();
+    await assertFails(create(noMessage));
+  });
+  it("cannot create with an over-long string", async () => {
+    const limits = { message: 500, stack: 2000, page: 300, source: 300, userAgent: 300, role: 50, appVersion: 50 };
+    for (const [field, max] of Object.entries(limits)) {
+      await assertFails(create(full({ [field]: "x".repeat(max + 1) })));
+    }
+  });
+  it("cannot create with wrong field types", async () => {
+    for (const field of ["message", "stack", "page", "source", "role", "userAgent", "appVersion"]) {
+      await assertFails(create(full({ [field]: 5 })));
+    }
+    for (const field of ["line", "col"]) {
+      await assertFails(create(full({ [field]: "1" })));
+      await assertFails(create(full({ [field]: 1.5 })));
+    }
+  });
+  it("student and granted teacher cannot read, list or delete", async () => {
+    await seed();
+    for (const db of [stud(), ctxFor("ua", TEACHER_A)]) {
+      await assertFails(getDoc(doc(db, "clientErrors", "e1")));
+      await assertFails(getDocs(collection(db, "clientErrors")));
+      await assertFails(deleteDoc(doc(db, "clientErrors", "e1")));
+    }
+  });
+  it("super admin can read, list and delete", async () => {
+    await seed();
+    await assertSucceeds(getDoc(doc(boss(), "clientErrors", "e1")));
+    await assertSucceeds(getDocs(collection(boss(), "clientErrors")));
+    await assertSucceeds(deleteDoc(doc(boss(), "clientErrors", "e1")));
+  });
+  it("nobody can update, not even the creator or super admin", async () => {
+    await seed();
+    for (const db of [stud(), ctxFor("ua", TEACHER_A), boss()]) {
+      await assertFails(updateDoc(doc(db, "clientErrors", "e1"), { message: "changed" }));
+    }
+  });
+});

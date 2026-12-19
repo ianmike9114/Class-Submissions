@@ -109,6 +109,24 @@ ian edits it by hand (Term 1 and Term 3 starts are `null` until filled in). `nod
 counted; errors instead of guessing). The publisher puts these into the module's `meta` and the confirmation
 block, because the renderer defaults to Term 1 / Week 1 / Module 1. Unit test: `tests/unit/week-of.test.js`.
 
+## Backup
+
+`tools/lms-agent/backup.mjs` (`npm run backup`) copies **all teachers'** data to the local Google
+Drive folder (`LMS_BACKUP_DIR`, default `G:\My Drive\LMS Backups\`), one `YYYY-MM-DD` folder per run:
+`grades.csv` for Excel (submission scores plus one `exam` row per recorded manual exam score) and
+`data.json` for restore. Files are written to `.tmp` and renamed, so a failed rerun keeps the old ones.
+ Newest 12 dated folders are kept.
+
+- It is the **one exception to the owner lock** (approved 2026-12-19), allowed only because it is
+  read-only. A test fails if the script gains a write call, `FieldValue` or `assertOwned()`. Do not
+  add writes to it; a restore tool would be a separate script.
+- Submissions are read with a field mask: no `photoPages`, `photoData`, `code`, `codeOutput`,
+  `quizLog`, `aiDraft`. So photos and code cannot be restored from a backup.
+- Also not included: `submissionAttempts`, `quizAttempts`, `invites`, `joinCodes`.
+- API-key-like fields are stripped before writing.
+- Cost: one read per doc per run.
+- Weekly schedule: `backup-schedule.ps1`, run by ian himself (Task Scheduler, no cloud service).
+
 ## Tests
 
 `npm run test:agent` runs the scripts against the Firestore emulator (never live).

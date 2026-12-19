@@ -47,6 +47,20 @@ the key to `Content-Security-Policy`. Do not enforce before that. `version.json`
 - **Backups:** Spark has no scheduled backup — run a manual Firestore export monthly.
 - **Secrets:** none in the repo; the Gemini/Groq key stays in the teacher's browser only.
 
+## Error inbox (`js/error-report.js`, `clientErrors`)
+
+- All three pages report `window.onerror` / `unhandledrejection` to `clientErrors`. Only signed-in
+  users write (errors before sign-in are lost); at most 5 per page load, no repeat of the same
+  message+source per tab; script-noise and browser-extension errors are skipped. It never shows
+  anything and swallows failed writes.
+- Query strings and hashes are cut from `source`/`stack` URLs (sign-in links, join codes). Message
+  text is stored as thrown, so it can contain whatever the code put in it.
+- Only super admins can read or delete (rules). The card is in teacher.html Settings, reads the
+  newest 50 only when opened, and "Clear shown" deletes them. Regular teachers see nothing.
+- No rate limit in the rules: a signed-in account can spam the collection and use up Spark writes.
+- `appVersion` is `version.json` as fetched at page load.
+- `firestore.rules` must be deployed before the client goes live, or reports are silently dropped.
+
 ## Local admin key (agent scripts)
 
 `tools/lms-agent/` uses a Firebase service-account key that **bypasses `firestore.rules`**. The

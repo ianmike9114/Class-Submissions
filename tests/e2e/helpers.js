@@ -61,3 +61,19 @@ export async function signIn(page, email, name, path = "/index.html") {
     await m.signInWithCredential(auth, m.GoogleAuthProvider.credential(token));
   }, { email, name });
 }
+
+// A made-up super admin, so no real account is used in tests: added to the
+// emulator's copy of the rules and to the config served to one test page.
+export async function allowSuperAdminInRules(email) {
+  const rules = readFileSync("firestore.rules", "utf8")
+    .replace("request.auth.token.email in [", `request.auth.token.email in ['${email}', `);
+  await initializeTestEnvironment({ projectId: PROJECT, firestore: { host: "127.0.0.1", port: 8080, rules } });
+}
+
+export async function addSuperAdmin(page, email) {
+  await page.route("**/js/firebase-config.js*", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text()).replace("export const SUPER_ADMINS = [", `export const SUPER_ADMINS = ["${email}",`);
+    await route.fulfill({ response: res, body });
+  });
+}
