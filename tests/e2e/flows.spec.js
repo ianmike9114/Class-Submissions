@@ -56,6 +56,17 @@ test("teacher creates a subject, section and assignment", async ({ page }) => {
   await page.fill("#assignment-total-points", "10");
   await page.locator("#create-submit-btn").click();
   await expect(page.locator("#assignments-list")).toContainText("E2E Essay");
+
+  // Header panels: only one open at a time, each fully inside the window.
+  const notif = page.locator("#notif-dropdown");
+  const photos = page.locator("#photos-dropdown");
+  for (const [bell, open, shut] of [["#photos-bell", photos, notif], ["#notif-bell", notif, photos], ["#photos-bell", photos, notif]]) {
+    await page.locator(bell).click();
+    await expect(open).toBeVisible();
+    await expect(shut).toBeHidden();
+    const box = await open.boundingBox();
+    expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+  }
   expect(errors, errors.join(" | ")).toEqual([]);
 });
 

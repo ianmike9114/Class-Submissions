@@ -1281,6 +1281,7 @@ el("notif-bell").addEventListener("click", async (e) => {
     closeNotifDropdown();
     return;
   }
+  el("photos-dropdown").classList.add("hidden"); // stopPropagation skips its outside-click close
   await refreshNotifications();
   renderNotifDropdown();
   dropdown.classList.remove("hidden");
@@ -4683,6 +4684,7 @@ el("photos-bell").addEventListener("click", async (e) => {
     dropdown.classList.add("hidden");
     return;
   }
+  closeNotifDropdown();
   dropdown.innerHTML = '<p class="muted" style="padding:0.5rem 0.75rem;">Loading...</p>';
   dropdown.classList.remove("hidden");
   positionDropdown(el("photos-bell"), dropdown);

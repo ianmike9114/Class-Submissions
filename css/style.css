@@ -216,9 +216,11 @@ a { color: var(--primary); text-underline-offset: 3px; }
   flex-wrap: wrap;
   padding: 0.6rem 1.25rem;
   background: color-mix(in oklch, var(--background) 92%, transparent);
-  backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--gray-border);
 }
+/* The blur sits on a layer behind the bar. On .topbar itself it would become the
+   containing block of the position:fixed dropdowns and push them off-screen. */
+.topbar::before { content: ""; position: absolute; inset: 0; z-index: -1; backdrop-filter: blur(8px); }
 .topbar h1 { font-size: 1rem; margin: 0; }
 .topbar-actions { display: flex; align-items: center; gap: 0.5rem; margin-left: auto; }
 /* Hamburger: hidden on desktop, shown in the 640px block. */

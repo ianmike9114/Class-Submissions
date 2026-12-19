@@ -67,3 +67,21 @@ test("teacher page loads its module without uncaught errors", async ({ page }) =
   await expect(page).toHaveTitle(/.+/);
   expect(errors, `uncaught page errors: ${errors.join(" | ")}`).toEqual([]);
 });
+
+// The header dropdowns are position:fixed and placed from viewport coordinates
+// (positionDropdown in js/teacher.js). Any backdrop-filter/transform/filter on
+// .topbar makes it their containing block and shoves them off the right edge.
+test("teacher header dropdowns are positioned against the window", async ({ page }) => {
+  await page.route("**/js/teacher.js*", (route) => route.abort()); // no auth redirect
+  await page.goto("/teacher.html");
+  for (const id of ["notif-dropdown", "photos-dropdown", "global-search-results"]) {
+    const box = await page.evaluate((id) => {
+      const d = document.getElementById(id);
+      d.classList.remove("hidden");
+      Object.assign(d.style, { left: "100px", top: "200px" });
+      const r = d.getBoundingClientRect();
+      return { left: r.left, top: r.top };
+    }, id);
+    expect(box, id).toEqual({ left: 100, top: 200 });
+  }
+});
