@@ -119,11 +119,11 @@ T1 and T2 touch different files and can run at the same time. T3 touches html/js
 
 ## Now
 - Last updated: 2026-12-19
-- Branch: `claude/phase-a-safety-net-8f038e` (Phase A built and committed; not pushed, no PR, rules not deployed).
+- Branch: `claude/phase-a-safety-net-8f038e` (Phase A built; PR #114 open to `main`; not merged, rules not deployed).
 - Proof: `docs/test-report.md`.
 
 ## Next
-1. ian's OK to push and open the PR to `main`, then "After the PR is approved" above.
+1. ian reviews PR #114, then follow "After the PR is approved" above.
 2. Optional: fix test-harness flakiness (Playwright's `python -m http.server` refuses connections under load;
    emulators stay running after a suite and block :8080).
 3. Older items still open: clean up stale worktrees; iPhone app (`docs/design-notes/ios-app-plan.md`).
