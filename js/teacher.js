@@ -744,7 +744,7 @@ function renderAddStudentPanel(container, sectionId, section, pendingInvites, ma
           <summary class="muted" style="cursor:pointer;">Or paste a whole list</summary>
           <div style="margin-top:0.5rem;">
             <p class="muted" style="margin:0 0 0.35rem;">Paste your class list — <strong>Name, name@gmail.com</strong> per line, or name and email on separate lines, or Name/Email columns from a spreadsheet. Numbering like "1." is fine. Invites everyone at once; already-enrolled/invited students are skipped.</p>
-            <textarea class="bulk-invite-paste" rows="6" placeholder="1. Cleiya Marzan&#10;cleiyamarzan@gmail.com&#10;2. Mark Lawrence Orilla&#10;grby.marklwrence@gmail.com"></textarea>
+            <textarea class="bulk-invite-paste" rows="6" placeholder="1. Juan Dela Cruz&#10;juan.delacruz@example.com&#10;2. Maria Santos&#10;maria.santos@example.com"></textarea>
             <button type="button" class="bulk-invite-btn">Invite everyone pasted</button>
             <p class="bulk-invite-message muted"></p>
           </div>
