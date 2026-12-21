@@ -100,6 +100,9 @@ export function extractFirstEmbeddableUrl(text) {
 // plain-link fallback.
 export function embedBlockFor(link, { variant = "", label = "Open file", bare = false } = {}) {
   if (!link) return "";
+  // Only http(s) links may become clickable; a stored javascript: link shows as plain text.
+  if (!/^https?:\/\//i.test(String(link).trim())) return `<div class="muted">Link not shown (it must start with http:// or https://).</div>`;
+  link = String(link).trim().replace(/"/g, "&quot;");
   const embed = toEmbedUrl(link);
   // iPhone/iPad: Safari (every iOS browser is WebKit) blocks Google's cookies
   // inside our page, so Drive's /preview frame often shows "Couldn't preview

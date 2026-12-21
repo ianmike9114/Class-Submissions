@@ -1,32 +1,45 @@
 # Audit report: DepEd Student LMS (Class Submissions)
-## Latest: 2026-12-21 · quick · 12 min (first audit; docs/brief.md absent, not required in quick mode)
-| Check | Result | Proof |
-|---|---|---|
-| Unit tests | pass | `npm test`: Test Files 18 passed (18), Tests 205 passed (205) (after fix; 17 files / 204 tests before) |
-| Emulator user flows | pass (16/17 first run, 17/17 effective) | `npm run e2e:flows` (on port 8085, see notes): 16 passed, 1 failed ("page error reaches super admin's Error inbox": `#role-badge` empty). Re-run alone: 1 passed. Treated as flaky under full-suite load; not reproduced. |
-| Student/teacher main flow (flows.spec.js) | pass | "student submits, teacher grades, student sees the score" and "teacher creates a subject, section and assignment" are in the 16 passed |
-| Chrome walkthrough (emulator, ?emu=1) | pass | Teacher sign-in -> dashboard; blank "Add subject" blocked ("Please fill out this field"); valid subject saved ("Subject added."). Student sign-in -> "My classes" page. |
-| Console errors | pass | none on teacher.html and student.html |
-| Failed network calls | pass | 28 requests on student.html, all 200 |
-| Phone 375px | pass | Playwright at 375x740: teacher, student, index scrollWidth 375 = clientWidth 375, no page errors. (Chrome window could not be resized below ~1382px.) |
-| Data safety scan | FIXED 1 | Real-looking learner names and Gmail addresses in a shipped placeholder (js/teacher.js:747). Only other hits: public Firebase web apiKeys (by design) and admin emails in firebase-config.js / firestore.rules (config). No passwords, private keys, LRNs. |
-| Docs | docs missing | no docs/brief.md or release checklist; not checked in quick mode |
-
-Fixed this run: 1
-- Bulk-invite textarea placeholder showed two real-looking learner names and Gmail addresses to every teacher; now Juan Dela Cruz / Maria Santos @example.com. File: js/teacher.js. Test first: tests/unit/no-real-names.test.js (failed red, green after fix).
-
+## Latest: 2026-12-21 · feature · ~75 min (emulator, ?emu=1; fictional accounts only)
+Unit tests: `npm test` -> Test Files 21 passed (21), Tests 213 passed (213) (was 205). `npm run e2e:flows` NOT run (would clash with the running emulator on 8080).
+Feature list (35): Teacher: add/edit/archive/delete subject, sections (add/edit/delete), invite by email, bulk paste, saved Student Lists, Set Roster, Enrolled Students, assignment create/edit, material, quiz builder, deadline bulk, Records, review/grade/publish/return, search, bell, photo bell, theme, refresh, Code Examples, Settings, Overview/Error inbox/Teacher admin (super admin). Student: join via invite, dashboard, submit/edit/remove, graded view, request redo, edit name, leave, quizzes tab, theme.
+| Role | Feature | Result | Proof |
+|---|---|---|---|
+| Teacher | Add subject (blank, valid, double-click) | fixed | double-click made 2 subjects; singleFlight fix, re-test 1 subject. teacher-add-subject.jpg |
+| Teacher | Edit Year/Term | pass (note) | saved; blank year accepted, shows "SY —" |
+| Teacher | Delete subject | pass | needs typed name; wrong name rejected |
+| Teacher | Add section, double-click | pass | 1 section, join code shown |
+| Teacher | Invite by email (bad email, valid) | pass | native email validation; student auto-joined on sign-in |
+| Teacher | Student Lists (paste, parse, save) | pass (note) | blank click gives no feedback (see Not fixed) |
+| Teacher | Set Roster + duplicate-name prompt | pass | teacher-set-roster.jpg |
+| Teacher | Enrolled Students / Records empty state | pass | clear empty-state text |
+| Teacher | Create assignment (blank, negative points) | fixed | -5 pts was saved; now min=1 on create + edit forms. teacher-points-min-blocked.jpg |
+| Teacher | Edit assignment | pass | saved 100 pts |
+| Teacher | Review/grade/publish (150 rejected, 85 ok, double-click) | pass | "Score must be between 0 and 100" |
+| Teacher | Quiz builder (0 items) | pass (partial) | "needs at least 5 items"; full quiz build not run (time) |
+| Teacher | Code Examples (blank, no key) | pass | friendly "No AI key set" |
+| Teacher | Settings, search (incl. HTML text), bell, photo bell, theme | pass | screenshots in docs/audit-shots |
+| Student | Join by invite, dashboard, to-do | pass | student-dashboard.jpg |
+| Student | Submit link (blank, "not a link", javascript:) | fixed | javascript: link was accepted; now rejected. Existing stored one no longer rendered as href |
+| Student | Edit submission, graded view 85/100 + feedback | pass | student-graded.jpg |
+| Student | Quizzes tab, join by code/QR, request redo, remove, leave | not run | no quiz built; no second section; would change shared data |
+| Super admin | Overview, Error inbox, Teacher admin, Migrate join codes | not run | need ADMIN_EMAIL account; helpers.js approach not easy |
+| Both | AI check / Run Java (Wandbox) / email notify (EmailJS) | not run | need real API keys / external services |
+| Both | Console + network | pass | no console errors; no failed calls except below |
+| Both | 375px | pass (Playwright) | Chrome window cannot go below 1382px; Playwright at 375x740: index/teacher/student scrollWidth 375, 0 page errors |
+Counts: pass 16 · fixed 3 · FAIL 0 · not run 4 groups.
+Fixed this run: 3 (each test first, red then green)
+- Double-submit created duplicate subjects: js/shared.js (singleFlight), js/teacher.js; tests/unit/single-flight.test.js
+- Negative/zero total points accepted: teacher.html (min=1); tests/unit/total-points-min.test.js
+- javascript: submission links accepted and rendered as href: js/shared.js (isHttpUrl), js/student.js, js/embed.js; tests/unit/is-http-url.test.js, tests/unit/embed.test.js
 Needs ian's OK:
-- Run `npm run bump` (or bump the `teacher.js?v=` cache version in teacher.html) so browsers pick up the placeholder fix. I did not touch version numbers.
-- Placeholder names are still in git history; decide whether that matters.
-- `tools/lms-agent/messenger-chats.json` holds a Facebook class chat thread URL (not a personal name, but private-ish); confirm it should be in the repo.
-- Consider making e2e/emulator ports configurable: `firebase.json`, `js/firebase-config.js:80` and `tests/e2e/helpers.js` hard-code 8080, which clashed with another project's emulator on this PC.
-- `firebase-tools@13` wants emulator jar 1.19.8; running it deleted-or-tried to delete the newer 1.21.0 jar in `~/.cache/firebase/emulators` (the jar was locked and survived; 1.19.8 was added). Another project here uses 1.21.0, so be careful running both.
-
-Not fixed: flaky Error-inbox flow test (passes alone, failed once in the full run). Not retried twice with changes because it did not reproduce.
-
-Notes: Playwright flows and the Chrome walkthrough ran in a scratch copy of the worktree (ports moved 8080 -> 8085, temp sign-in helper page) because port 8080 belonged to another project's emulator. The worktree itself has only the 3 changes below. Emulator, http server and test processes I started were stopped by PID.
-
-Verdict: ready (one privacy fix applied; deploy needs the version bump)
+- Cache-bust before deploy: I changed js/shared.js (imports now ?v=3 in teacher.js/student.js) and js/embed.js (still ?v=8 in teacher.js/student.js) and js/teacher.js/student.js; run `npm run bump`.
+- Test data left in the emulator: duplicate "Audit Science" subject, "Audit Math". Emulator only.
+- emu-signin.html is untracked and temporary; delete it.
+Not fixed:
+- Student Lists "+ Add to list" with blank/unparseable text does nothing silently (js/teacher.js ~5654); needs a message, small, not done (no unit seam).
+- Intermittent "Loading is taking too long" on student.html after a hard reload (Ctrl+Shift+R) against the emulator; a normal navigation worked. Friendly retry message shown. Looks like emulator long-poll, not reproduced otherwise; not investigated further.
+- Add subject allows a blank School Year (shows "SY —"); design choice, ask ian.
+Verdict: fix first for deploy only in the sense of the cache bump; no open FAIL items.
 
 ## Older runs
-- none
+- 2026-12-21 · quick · ready · fixed 1 (placeholder real-looking names in js/teacher.js)

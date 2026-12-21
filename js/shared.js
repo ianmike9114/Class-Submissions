@@ -96,3 +96,17 @@ export function photosFreeable(subs) {
   }
   return out;
 }
+
+// Wrap an async handler so a second click/submit while the first is still
+// running is ignored (stops double-submit creating duplicate records).
+export function singleFlight(fn) {
+  let busy = false;
+  return async function (...args) {
+    if (busy) return;
+    busy = true;
+    try { return await fn.apply(this, args); } finally { busy = false; }
+  };
+}
+
+// True only for http:// or https:// strings (blocks javascript:, data:, etc.).
+export function isHttpUrl(u) { return /^https?:\/\//i.test(String(u ?? "").trim()); }

@@ -243,3 +243,14 @@ describe("toDownloadUrl", () => {
     expect(toDownloadUrl(null)).toBeNull();
   });
 });
+
+describe("embedBlockFor unsafe links", () => {
+  it("never renders a javascript: link as a clickable href", () => {
+    const html = embedBlockFor("javascript:alert(1)");
+    expect(html).not.toMatch(/href=/i);
+  });
+  it("escapes a double quote so a link cannot break out of the href", () => {
+    const html = embedBlockFor('https://example.com/x" onmouseover="alert(1)');
+    expect(html).not.toContain('" onmouseover=');
+  });
+});

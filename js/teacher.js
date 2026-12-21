@@ -1,5 +1,5 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
-import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig } from "./shared.js?v=2";
+import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig, singleFlight } from "./shared.js?v=3";
 import { guardPage, signOutUser } from "./auth.js?v=9";
 import {
   collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, orderBy, limit, serverTimestamp, increment,
@@ -1792,8 +1792,7 @@ async function editSubjectYearTerm(subjectId) {
   });
 }
 
-el("add-subject-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
+const addSubjectOnce = singleFlight(async (e) => {
   await addDoc(collection(db, "subjects"), {
     name: el("subject-name").value.trim(),
     gradeLevel: el("subject-grade").value.trim(),
@@ -1807,6 +1806,10 @@ el("add-subject-form").addEventListener("submit", async (e) => {
   toast("Subject added.");
   e.target.reset();
   loadSubjects();
+});
+el("add-subject-form").addEventListener("submit", (e) => {
+  e.preventDefault(); // must run for every submit, even ignored ones
+  addSubjectOnce(e);
 });
 el("toggle-archived").addEventListener("change", loadSubjects);
 el("term-filter").addEventListener("change", loadSubjects);
