@@ -1,5 +1,5 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
-import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId } from "./shared.js?v=2";
+import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId, isHttpUrl } from "./shared.js?v=3";
 import { guardPage, signOutUser } from "./auth.js?v=9";
 import { isLmsApp, isAndroid, wantsApk, setScreenshotBlock, APP_APK_URL, APK_INSTALL_STEPS_HTML } from "./app-bridge.js?v=4";
 import { startApkDownload } from "./pwa-install.js?v=3";
@@ -1941,6 +1941,11 @@ function wireSubmitForm(form) {
 
     if (demoEl && !link) {
       alert("Add your project link (GitHub repo or Drive folder) first.");
+      return;
+    }
+
+    if ((link && !isHttpUrl(link)) || (demoLink && !isHttpUrl(demoLink))) {
+      alert("Links must start with http:// or https://");
       return;
     }
 
