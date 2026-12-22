@@ -200,7 +200,7 @@ async function renderNamePicker() {
   container.innerHTML = `
     <label>Which name is yours?</label>
     <select id="join-name-select">
-      ${rosterNames.map((name) => `<option value="${name}">${name}</option>`).join("")}
+      ${rosterNames.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")}
     </select>
     <button type="button" id="join-name-confirm">This is me</button>
     <p id="join-name-message" class="muted"></p>`;
@@ -884,9 +884,9 @@ async function loadEverything() {
         // flips this back to "returned" - see js/teacher.js.
         const redoBlock = s.status !== "published" ? "" : s.resubmitRequested
           ? `<div class="muted" style="margin-top:0.5rem;">Redo request sent — waiting for your teacher.
-               <button type="button" class="secondary" data-cancel-redo="${subDoc.id}">Cancel request</button></div>`
+               <button type="button" class="secondary" data-cancel-redo="${esc(subDoc.id)}">Cancel request</button></div>`
           : `<div style="margin-top:0.5rem;">
-               <button type="button" class="secondary" data-request-redo="${subDoc.id}">Request to redo</button>
+               <button type="button" class="secondary" data-request-redo="${esc(subDoc.id)}">Request to redo</button>
                <span class="muted"> Ask your teacher to reopen this so you can improve it.</span></div>`;
         // Quizzes: no edit/remove/redo from the student side (answers are
         // final once submitted; a retake is the teacher's call).
@@ -897,11 +897,11 @@ async function loadEverything() {
           : isPastDue(a)
           ? `<div class="muted" style="margin-top:0.5rem;">Deadline passed — locked, no more changes.</div>`
           : `<div style="margin-top:0.5rem;">
-               <button type="button" class="${s.status === "returned" ? "" : "secondary"}" data-edit-submission="${subDoc.id}">${s.status === "returned" ? "Resubmit" : "Edit submission"}</button>
+               <button type="button" class="${s.status === "returned" ? "" : "secondary"}" data-edit-submission="${esc(subDoc.id)}">${s.status === "returned" ? "Resubmit" : "Edit submission"}</button>
                ${s.status === "returned" || s.returnCount > 0 ? "" // keeps the late-resubmission penalty (firestore.rules)
-                 : `<button type="button" class="danger" data-remove-submission="${subDoc.id}">Remove submission</button>`}
+                 : `<button type="button" class="danger" data-remove-submission="${esc(subDoc.id)}">Remove submission</button>`}
              </div>
-             <div data-edit-container="${subDoc.id}"></div>`;
+             <div data-edit-container="${esc(subDoc.id)}"></div>`;
         // A returned submission may still carry the previous grade (a redo the
         // teacher allowed keeps the old score until the new work is re-graded)
         // - show it so the student isn't left thinking the grade vanished.
@@ -912,7 +912,7 @@ async function loadEverything() {
         row.innerHTML = `
           <strong>${a.title}</strong>
           <span class="status-${s.status}"> — ${statusLabel}</span>
-          ${s.status === "returned" && s.finalGrade?.feedback ? `<p class="muted">${s.finalGrade.feedback}</p>` : ""}
+          ${s.status === "returned" && s.finalGrade?.feedback ? `<p class="muted">${esc(s.finalGrade.feedback)}</p>` : ""}
           ${oldGradeLine}
           ${s.status !== "published" && penaltyNote(a.totalPoints, s.returnCount)
             ? `<p class="status-returned" data-cap-note>Late resubmission: your max score is now ${maxAfterReturns(a.totalPoints, s.returnCount)} / ${a.totalPoints} (−${RETURN_PENALTY} each time it is returned for revision).</p>` : ""}
@@ -1550,7 +1550,7 @@ function renderResult(s, a) {
   const hasScore = s.finalGrade?.score !== undefined && a?.totalPoints !== undefined;
   const scoreLine = hasScore ? `${s.finalGrade.score} / ${a.totalPoints}` : "Graded";
   const note = penaltyNote(a?.totalPoints, s.returnCount);
-  return `<div class="card"><p><strong>${scoreLine}</strong></p>${note ? `<p class="muted" data-cap-note>${note}</p>` : ""}<p>${s.finalGrade?.feedback || ""}</p></div>`;
+  return `<div class="card"><p><strong>${scoreLine}</strong></p>${note ? `<p class="muted" data-cap-note>${note}</p>` : ""}<p>${esc(s.finalGrade?.feedback || "")}</p></div>`;
 }
 
 // Read-only recap of what the student turned in (link and/or photo pages),
@@ -1680,7 +1680,7 @@ function renderSubmitForm(assignmentId, assignment, prefill = null) {
       <p class="muted">Record your screen while you show your project working, 1-3 minutes.</p>` : "";
   // prefill: { id, link, photoPages, code, demoLink } - present only when editing an
   // existing submission in place, never on the normal blank first-submit form.
-  const submissionAttr = prefill ? ` data-submission="${prefill.id}"` : "";
+  const submissionAttr = prefill ? ` data-submission="${esc(prefill.id)}"` : "";
   const linkValue = prefill?.link ? ` value="${String(prefill.link).replace(/"/g, "&quot;")}"` : "";
   const cancelBtn = prefill ? ` <button type="button" class="secondary" data-cancel-edit>Cancel</button>` : "";
   return `
@@ -2663,7 +2663,7 @@ el("sign-out").addEventListener("click", signOutUser);
 // while the student has unsaved photos, typed code/link, or a quiz on screen
 // (then a toast asks them to refresh after submitting). A sessionStorage marker
 // stops a reload loop if a cached shell keeps serving the old version.
-const APP_VERSION = 12;
+const APP_VERSION = 13;
 let versionToastShown = false;
 
 function hasTypedWork() {

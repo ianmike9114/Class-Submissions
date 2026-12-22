@@ -1235,7 +1235,7 @@ function renderNotifDropdown() {
     </button>`).join("");
   const joinRows = joins.map((j) => {
     const pendingCount = j.students.filter((s) => s.status === "pending").length;
-    const names = j.students.map((s) => displayStudentName(s.studentName) + (s.status === "pending" ? " (needs approval)" : "")).join(", ");
+    const names = j.students.map((s) => escAttr(displayStudentName(s.studentName)) + (s.status === "pending" ? " (needs approval)" : "")).join(", ");
     return `
     <button class="notif-item" data-goto-join="${j.subjectId}|${j.sectionId}">
       ${names} ${pendingCount ? "want to join" : "joined"} <span class="muted">(${j.subjectName} &rsaquo; ${j.sectionName})</span>
@@ -1506,7 +1506,7 @@ function renderNotRespondingOverview(data) {
     <div style="margin-bottom:1rem;">
       <strong>${subj.subjectName}</strong>
       ${subj.sections.map((sec) => {
-        const pct = sec.expectedCount ? Math.round((sec.submittedCount / sec.expectedCount) * 100) : 0;
+        const pct = sec.expectedCount ? Math.floor((sec.submittedCount / sec.expectedCount) * 100) : 0;
         return `
         <div style="margin-top:0.5rem;">
           <span class="muted">${sec.sectionName} — ${sec.rows.length} behind of ${sec.enrolledTotal} enrolled</span>
@@ -2414,8 +2414,8 @@ async function openEnrolled(onlySectionId) {
     b.addEventListener("click", async () => {
       const wasRequested = b.dataset.leaveRequested === "true";
       const msg = wasRequested
-        ? "Remove this student's enrollment? They requested to leave this class. This frees their roster name for someone else to claim, and they'd need to join again with the code."
-        : "Remove this student's enrollment? This frees their roster name for someone else to claim, and they'd need to join again with the code.";
+        ? "Remove this student's enrollment? They requested to leave this class. This frees their roster name for someone else to claim, and they'd need to join again with the class QR code or a new invite."
+        : "Remove this student's enrollment? This frees their roster name for someone else to claim, and they'd need to join again with the class QR code or a new invite.";
       const ok = confirm(msg);
       if (!ok) return;
       const done = await runGuarded(b, "Couldn't remove the student. Please try again.", async () => {
@@ -4786,16 +4786,16 @@ async function loadSubmissions(opts = {}) {
     const codeBlock = s.code
       ? codeBlockHtml(s.code, info.hl)
         + (s.codeOutput ? `<div class="muted">Student's saved output</div><pre class="code-output">${escAttr(s.codeOutput)}</pre>` : "")
-        + `<div class="code-run">${info.mode === "run" ? `<textarea class="code-stdin" rows="2" spellcheck="false" placeholder="Program input (optional, one answer per line)" data-teacher-stdin="${d.id}"></textarea>` : ""}<button type="button" class="secondary" data-run-code="${d.id}" data-lang="${lang}">${info.mode === "preview" ? "&#128065; Preview" : "&#9654; Run this"}</button></div>`
-        + `<pre class="code-output hidden" data-teacher-output="${d.id}"></pre><div class="hidden" data-teacher-preview="${d.id}"></div>`
+        + `<div class="code-run">${info.mode === "run" ? `<textarea class="code-stdin" rows="2" spellcheck="false" placeholder="Program input (optional, one answer per line)" data-teacher-stdin="${escAttr(d.id)}"></textarea>` : ""}<button type="button" class="secondary" data-run-code="${escAttr(d.id)}" data-lang="${lang}">${info.mode === "preview" ? "&#128065; Preview" : "&#9654; Run this"}</button></div>`
+        + `<pre class="code-output hidden" data-teacher-output="${escAttr(d.id)}"></pre><div class="hidden" data-teacher-preview="${escAttr(d.id)}"></div>`
       : "";
     const demoBlock = isHttpUrl(s.demoLink)
       ? `<div class="muted">Demo video</div>${embedBlockFor(String(s.demoLink).trim(), { label: "Open demo video" })}`
       : "";
     const quizBlock = quiz ? quizResultHtml(d.id, s, a, quiz) : "";
     row.innerHTML = `
-      <strong id="sub-name-${d.id}">${escAttr(displayStudentName(s.studentName))}</strong>
-      <button type="button" class="secondary" data-edit-sub-name="${d.id}" data-uid="${escAttr(s.studentUID || "")}" data-raw="${escAttr(s.studentName || "")}" style="margin-left:0.4rem;">Edit name</button>
+      <strong id="sub-name-${escAttr(d.id)}">${escAttr(displayStudentName(s.studentName))}</strong>
+      <button type="button" class="secondary" data-edit-sub-name="${escAttr(d.id)}" data-uid="${escAttr(s.studentUID || "")}" data-raw="${escAttr(s.studentName || "")}" style="margin-left:0.4rem;">Edit name</button>
       <span class="status-${escAttr(s.status)}"> — ${escAttr(s.status)}</span>
       ${s.resubmitRequested ? ' <span class="status-pending">redo requested</span>' : ""}
       ${perStudent.get(s.studentUID) > 1 ? ' <span class="status-returned" title="This student has more than one submission for this assignment. Check the older one for a late-resubmission penalty (returned count) before grading.">⚠ duplicate submission</span>' : ""}
@@ -4804,13 +4804,13 @@ async function loadSubmissions(opts = {}) {
       ${quiz ? "" : linkBlock}
       ${quiz ? "" : demoBlock}
       ${archivedNote}
-      <div id="detail-${d.id}"></div>
+      <div id="detail-${escAttr(d.id)}"></div>
       <div style="margin-top:0.5rem;">
-        ${AI_CHECK_ENABLED ? `<button data-ai="${d.id}">Run AI Check</button>` : ""}
-        ${s.resubmitRequested ? `<button data-allow-redo="${d.id}">Allow redo</button>` : ""}
-        <button class="secondary" data-review="${d.id}">Review / Grade</button>
-        ${quiz ? `<button class="secondary" data-quiz-retake="${d.id}">Allow retake</button>` : ""}
-        <button class="danger" data-delete-sub="${d.id}">Delete</button>
+        ${AI_CHECK_ENABLED ? `<button data-ai="${escAttr(d.id)}">Run AI Check</button>` : ""}
+        ${s.resubmitRequested ? `<button data-allow-redo="${escAttr(d.id)}">Allow redo</button>` : ""}
+        <button class="secondary" data-review="${escAttr(d.id)}">Review / Grade</button>
+        ${quiz ? `<button class="secondary" data-quiz-retake="${escAttr(d.id)}">Allow retake</button>` : ""}
+        <button class="danger" data-delete-sub="${escAttr(d.id)}">Delete</button>
       </div>`;
     list.appendChild(row);
   });
@@ -4822,11 +4822,11 @@ async function loadSubmissions(opts = {}) {
     b.addEventListener("click", async () => {
       const rowEl = b.closest(".card");
       const codeEl = rowEl && rowEl.querySelector(".code-block code");
-      const outPane = rowEl && rowEl.querySelector(`[data-teacher-output="${b.dataset.runCode}"]`);
+      const outPane = rowEl && rowEl.querySelector(`[data-teacher-output="${CSS.escape(b.dataset.runCode)}"]`);
       if (!codeEl || !outPane) return;
       const runLang = b.dataset.lang || "java";
       if (CODE_LANGS[runLang].mode === "preview") {
-        mountPreview(rowEl.querySelector(`[data-teacher-preview="${b.dataset.runCode}"]`), codeEl.textContent);
+        mountPreview(rowEl.querySelector(`[data-teacher-preview="${CSS.escape(b.dataset.runCode)}"]`), codeEl.textContent);
         return;
       }
       const original = b.textContent;
@@ -4899,7 +4899,7 @@ async function loadSubmissions(opts = {}) {
       const submissionId = b.dataset.editSubName;
       const nameEl = el(`sub-name-${submissionId}`);
       const current = b.dataset.raw;
-      nameEl.innerHTML = `<input id="edit-sub-name-input-${submissionId}" value="${current}" style="width:auto; display:inline-block; margin-bottom:0;" />`;
+      nameEl.innerHTML = `<input id="edit-sub-name-input-${escAttr(submissionId)}" value="${escAttr(current)}" style="width:auto; display:inline-block; margin-bottom:0;" />`;
       const input = el(`edit-sub-name-input-${submissionId}`);
       input.focus();
       input.select();
@@ -4995,14 +4995,14 @@ function quizResultHtml(submissionId, s, a, quiz) {
   const attempt = attempts.get(s.studentUID);
   const limitSec = quizTimeLimitSeconds(questions.length, a.quiz?.secondsPerItem);
   const flags = [];
-  if (log.breachSubmitted) flags.push(`&#128680; Auto-submitted after ${log.breaches || 3} breaches`);
-  if (log.fullscreenExits > 0) flags.push(`&#9888; Exited full screen ${log.fullscreenExits}&times;`);
-  if (log.leftCount > 0) flags.push(`&#9888; Left the quiz screen ${log.leftCount}&times;`);
-  if (log.splitScreen > 0) flags.push(`&#9888; Used split screen / pop-up window ${log.splitScreen}&times;`);
+  if (log.breachSubmitted) flags.push(`&#128680; Auto-submitted after ${Number(log.breaches) || 3} breaches`);
+  if (log.fullscreenExits > 0) flags.push(`&#9888; Exited full screen ${Number(log.fullscreenExits)}&times;`);
+  if (log.leftCount > 0) flags.push(`&#9888; Left the quiz screen ${Number(log.leftCount)}&times;`);
+  if (log.splitScreen > 0) flags.push(`&#9888; Used split screen / pop-up window ${Number(log.splitScreen)}&times;`);
   if (log.secondScreen) flags.push("&#9888; Second screen connected");
-  if (log.screenshotKeys > 0) flags.push(`&#9888; Pressed screenshot key ${log.screenshotKeys}&times;`);
-  if (log.pasteBlocked > 0) flags.push(`&#9888; Tried to paste ${log.pasteBlocked}&times;`);
-  if (log.resumes > 0) flags.push(`Reopened mid-quiz ${log.resumes}&times;`);
+  if (log.screenshotKeys > 0) flags.push(`&#9888; Pressed screenshot key ${Number(log.screenshotKeys)}&times;`);
+  if (log.pasteBlocked > 0) flags.push(`&#9888; Tried to paste ${Number(log.pasteBlocked)}&times;`);
+  if (log.resumes > 0) flags.push(`Reopened mid-quiz ${Number(log.resumes)}&times;`);
   if (log.timedOut) flags.push("Ran out of time (auto-submitted)");
   let timeLine = "";
   if (attempt?.startedAt?.toMillis && s.quizSubmittedAt?.toMillis) {
@@ -5023,14 +5023,14 @@ function quizResultHtml(submissionId, s, a, quiz) {
   const rows = questions.map((q) => {
     const ok = perItem[q.id];
     const acceptBox = q.type === "id" && s.quizAnswers?.[q.id] && (!ok || overrides[q.id])
-      ? ` <label class="qb-check"><input type="checkbox" data-quiz-accept="${submissionId}" data-qid="${q.id}" ${overrides[q.id] ? "checked" : ""} /> Accept</label>`
+      ? ` <label class="qb-check"><input type="checkbox" data-quiz-accept="${escAttr(submissionId)}" data-qid="${q.id}" ${overrides[q.id] ? "checked" : ""} /> Accept</label>`
       : "";
     return `<li class="${ok ? "quiz-ok" : "quiz-wrong"}">
       <span class="quiz-mark">${ok ? "&#10003;" : "&#10007;"}</span> ${escAttr(q.prompt)}
       <div class="muted">Answer: ${describeQuizAnswer(q, s.quizAnswers?.[q.id])}${ok && !overrides[q.id] ? "" : ` · Correct: ${describeQuizKey(q, key[q.id])}`}${acceptBox}</div></li>`;
   }).join("");
-  return `<div class="quiz-result" data-quiz-result="${submissionId}">
-    <strong>Auto-score: <span data-quiz-score="${submissionId}">${score}</span> / ${total}</strong>
+  return `<div class="quiz-result" data-quiz-result="${escAttr(submissionId)}">
+    <strong>Auto-score: <span data-quiz-score="${escAttr(submissionId)}">${score}</span> / ${total}</strong>
     ${timeLine ? ` <span class="muted">${timeLine}</span>` : ""}
     ${flags.length ? `<div class="quiz-flags">${flags.map((f) => `<span>${f}</span>`).join("")}</div>` : `<div class="muted">No cheating signals recorded.</div>`}
     <details><summary class="muted" style="cursor:pointer;">See answers</summary><ol class="quiz-answers">${rows}</ol></details>
@@ -5051,7 +5051,7 @@ function wireQuizReview(list, ownedDocs, quiz) {
     const s = ownedDocs.find((d) => d.id === subId)?.data();
     const { score } = scoreQuiz(s ? servedFor(s, quiz.assignment) : quiz.questions, quiz.key, s?.quizAnswers || {}, ov);
     quizAutoScores.set(subId, score);
-    const scoreEl = list.querySelector(`[data-quiz-score="${subId}"]`);
+    const scoreEl = list.querySelector(`[data-quiz-score="${CSS.escape(subId)}"]`);
     if (scoreEl) scoreEl.textContent = score;
     const box = el(`score-${subId}`);
     if (box) box.value = score;
@@ -5084,7 +5084,7 @@ function wireQuizReview(list, ownedDocs, quiz) {
 }
 
 async function runAiCheck(submissionId) {
-  const btn = document.querySelector(`[data-ai="${submissionId}"]`);
+  const btn = document.querySelector(`[data-ai="${CSS.escape(submissionId)}"]`);
   if (btn) { btn.disabled = true; btn.textContent = "Checking..."; }
   try {
     const subRef = doc(db, "submissions", submissionId);
@@ -5155,6 +5155,24 @@ async function renderPreviousAttempts(submissionId, assignmentId, a) {
   }
 }
 
+// Why a grade typed for `opened` must not be saved over what is stored now:
+// the student removed the work, or sent a different version. "" = safe to save.
+async function staleReviewReason(ref, opened) {
+  let now = null;
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) now = snap.data();
+  } catch (err) {
+    // A removed doc reads as permission-denied: the rules have no owner to check.
+    if (err?.code !== "permission-denied") throw err;
+  }
+  if (!now) return "The student removed this submission, so nothing was saved.";
+  if ((now.submittedAt ?? null) !== (opened.submittedAt ?? null)) {
+    return "The student changed this work after you opened it, so nothing was saved. Open it again to check the new version.";
+  }
+  return "";
+}
+
 async function openReview(submissionId) {
   const ref = doc(db, "submissions", submissionId);
   const snap = await getDoc(ref);
@@ -5182,23 +5200,23 @@ async function openReview(submissionId) {
       ${rubricBlock}
       <label>Score (out of ${a.totalPoints})</label>
       ${capNote ? `<div class="status-returned" data-cap-note style="margin-bottom:0.3rem;">${capNote}</div>` : ""}
-      <input type="number" id="score-${submissionId}" min="0" max="${cap}" value="${draftScore}" />
+      <input type="number" id="score-${escAttr(submissionId)}" min="0" max="${cap}" value="${draftScore}" />
       <label>Feedback</label>
-      <textarea id="feedback-${submissionId}" rows="3">${escAttr(draft.feedback || "")}</textarea>
-      <button data-publish="${submissionId}">Publish to student</button>
+      <textarea id="feedback-${escAttr(submissionId)}" rows="3">${escAttr(draft.feedback || "")}</textarea>
+      <button data-publish="${escAttr(submissionId)}">Publish to student</button>
       ${isQuiz ? `<div class="muted" style="margin-top:0.4rem; font-size:0.85em;">Score is pre-filled from the auto-check (including any answers you ticked "Accept"). Publish shows the score to the student - correct answers stay hidden.</div>`
-        : `<button type="button" class="secondary" data-return="${submissionId}">Return for revision</button>
+        : `<button type="button" class="secondary" data-return="${escAttr(submissionId)}">Return for revision</button>
       <div class="muted" style="margin-top:0.4rem; font-size:0.85em;">Return for revision unlocks editing for the student to redo the work; Publish finalizes the grade and locks it.</div>`}
-      <details data-attempts="${submissionId}" style="margin-top:0.6rem;">
+      <details data-attempts="${escAttr(submissionId)}" style="margin-top:0.6rem;">
         <summary class="muted" style="cursor:pointer;">Previous attempts</summary>
-        <div id="attempts-${submissionId}" style="margin-top:0.5rem;"><p class="muted">Loading…</p></div>
+        <div id="attempts-${escAttr(submissionId)}" style="margin-top:0.5rem;"><p class="muted">Loading…</p></div>
       </details>
     </div>`;
 
   // Load the returned-version history only when the teacher expands it (keeps
   // it off the normal review read path). Fires once, then leaves the rendered
   // list in place.
-  const attemptsDetails = container.querySelector(`[data-attempts="${submissionId}"]`);
+  const attemptsDetails = container.querySelector(`[data-attempts="${CSS.escape(submissionId)}"]`);
   if (attemptsDetails) {
     attemptsDetails.addEventListener("toggle", () => {
       if (attemptsDetails.open && !attemptsDetails.dataset.loaded) {
@@ -5240,12 +5258,16 @@ async function openReview(submissionId) {
       status: "published",
       publishedAt: Date.now(),
     };
+    let stale = "";
     const done = await runGuarded(btn, "Couldn't publish the grade. Check your connection and try again.", async () => {
       btn.textContent = "Saving...";
+      stale = await staleReviewReason(ref, s);
+      if (stale) return;
       await updateDoc(ref, published);
       await touchStudentSubs(s.studentUID, a.sectionId);
     });
     if (!done) return;
+    if (stale) { alert(stale); loadSubmissions(); refreshNotifications(); return; }
     alert("Published — the student can now see their grade and feedback.");
     // Re-render + bell from memory (no re-read of the class) - see subsMemo.
     resolvedLocally.add(submissionId);
@@ -5270,8 +5292,11 @@ async function openReview(submissionId) {
     // returnCount drives the -10 max penalty; increment() on the server, a
     // plain number for the in-memory patch (never cache the sentinel).
     const nextCount = (Number(s.returnCount) || 0) + 1;
+    let stale = "";
     const done = await runGuarded(btn, "Couldn't return the work. Check your connection and try again.", async () => {
       btn.textContent = "Saving...";
+      stale = await staleReviewReason(ref, s);
+      if (stale) return;
       await updateDoc(ref, { ...returned, returnCount: increment(1) });
       await touchStudentSubs(s.studentUID, a.sectionId);
       // Archive the version being sent back so both attempts survive (shown
@@ -5301,6 +5326,7 @@ async function openReview(submissionId) {
       }
     });
     if (!done) return;
+    if (stale) { alert(stale); loadSubmissions(); refreshNotifications(); return; }
     alert(`Returned for revision — the student can now redo and resubmit.\nTheir max score for this work is now ${maxAfterReturns(a.totalPoints, nextCount)} of ${a.totalPoints} (−${RETURN_PENALTY} per return).`);
     resolvedLocally.add(submissionId);
     loadSubmissions({ reuse: true, patch: { id: submissionId, data: { ...returned, returnCount: nextCount } } });
@@ -6360,7 +6386,7 @@ async function buildOverviewData() {
   ]);
 
   const sectionMap = new Map(); // sectionId -> { name, subjectId }
-  sectSnap.docs.forEach((d) => sectionMap.set(d.id, { name: d.data().name || "", subjectId: d.data().subjectId }));
+  sectSnap.docs.forEach((d) => sectionMap.set(d.id, { name: d.data().sectionName || "", subjectId: d.data().subjectId }));
   const subjectMap = new Map(); // subjectId -> name
   subjSnap.docs.forEach((d) => subjectMap.set(d.id, d.data().name || ""));
 
