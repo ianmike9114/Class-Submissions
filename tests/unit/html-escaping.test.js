@@ -31,7 +31,7 @@ describe("roster name picker", () => {
   it("keeps a name with quotes whole in the option value", async () => {
     const boxes = { "join-name-picker": { innerHTML: "" }, "join-name-confirm": { addEventListener() {} } };
     const renderNamePicker = lift("student.js", "renderNamePicker", {
-      pendingJoin: { section: { roster: [{ name: `Cruz, Juan "Jun"` }] } },
+      pendingJoin: { names: [`Cruz, Juan "Jun"`] },
       el: (id) => boxes[id], esc,
     });
     await renderNamePicker();

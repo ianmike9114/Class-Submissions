@@ -16,8 +16,11 @@ import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
 import {
   readCache, writeCache, staleSectionIds, assignmentDelta, asDoc, chunk, readStore, writeStore, fitToBudget,
-  SUB_PREFIX, SUB_CACHE_TTL_MS, TERM_PREFIX, TERM_CACHE_TTL_MS,
+  SUB_PREFIX, SUB_CACHE_TTL_MS, TERM_PREFIX, TERM_CACHE_TTL_MS, dropOldAssignmentCaches,
 } from "./assignment-cache.js?v=4";
+import { pickNames, quizCount, publicAssignment } from "./private-data.js?v=1";
+
+dropOldAssignmentCaches();
 
 let currentUser = null;
 function el(id) { return document.getElementById(id); }
@@ -191,16 +194,13 @@ async function applyPendingInvites() {
 }
 
 async function renderNamePicker() {
-  const { section } = pendingJoin;
-  // Older sections saved a plain string[] roster before gender tracking
-  // existed - normalize both shapes to plain names here.
-  const rosterNames = section.roster.map((r) => (typeof r === "string" ? r : r.name));
+  const { names } = pendingJoin;
   const container = el("join-name-picker");
 
   container.innerHTML = `
     <label>Which name is yours?</label>
     <select id="join-name-select">
-      ${rosterNames.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")}
+      ${names.map((name) => `<option value="${esc(name)}">${esc(name)}</option>`).join("")}
     </select>
     <button type="button" id="join-name-confirm">This is me</button>
     <p id="join-name-message" class="muted"></p>`;
@@ -251,9 +251,11 @@ el("join-form").addEventListener("submit", async (e) => {
       // that fallback simply returns nothing and the pointer path is the path.
       let sectionDoc = null;
       let section = null;
+      let pointer = null;
       const pointerSnap = await getDoc(doc(db, "joinCodes", code));
       if (pointerSnap.exists()) {
-        const secId = pointerSnap.data().sectionId;
+        pointer = pointerSnap.data();
+        const secId = pointer.sectionId;
         const secSnap = await getDoc(doc(db, "sections", secId));
         if (secSnap.exists()) { sectionDoc = secSnap; section = secSnap.data(); }
       }
@@ -282,7 +284,8 @@ el("join-form").addEventListener("submit", async (e) => {
       msg.textContent = "Loading class details...";
       const subject = (await getDoc(doc(db, "subjects", section.subjectId))).data();
 
-      if (!section.roster || section.roster.length === 0) {
+      const names = pickNames(pointer, section);
+      if (names.length === 0) {
         msg.textContent = "Joining...";
         await enroll(sectionDoc.id, section, subject, currentUser.displayName || currentUser.email);
         e.target.reset();
@@ -292,7 +295,7 @@ el("join-form").addEventListener("submit", async (e) => {
         return;
       }
 
-      pendingJoin = { sectionDoc, section, subject };
+      pendingJoin = { sectionDoc, section, subject, names };
       msg.textContent = "";
       await renderNamePicker();
     })());
@@ -718,7 +721,7 @@ async function loadEverything() {
       asgCache[id] = { v: sd.assignmentsVersion ?? null, at: nowMs, docs: [], av: { ...(sd.assignmentVersions || {}) } };
     }
     for (const snap of snaps) {
-      for (const d of snap.docs) asgCache[d.data().sectionId]?.docs.push({ id: d.id, data: d.data() });
+      for (const d of snap.docs) asgCache[d.data().sectionId]?.docs.push({ id: d.id, data: publicAssignment(d.data()) });
     }
   }
   for (const id of deltaSections) {
@@ -727,7 +730,7 @@ async function loadEverything() {
     const { fetchIds, dropIds } = plans.get(id);
     const gone = new Set([...fetchIds, ...dropIds]);
     entry.docs = entry.docs.filter((d) => !gone.has(d.id));
-    deltaDocs.filter((d) => d.data().sectionId === id).forEach((d) => entry.docs.push({ id: d.id, data: d.data() }));
+    deltaDocs.filter((d) => d.data().sectionId === id).forEach((d) => entry.docs.push({ id: d.id, data: publicAssignment(d.data()) }));
     entry.v = sd.assignmentsVersion ?? null;
     entry.av = { ...(sd.assignmentVersions || {}) };
   }
@@ -2127,7 +2130,7 @@ try { if (localStorage.getItem("studentTab") === "quizzes") setStudentTab("quizz
 
 function renderQuizIntro(assignmentId, a) {
   if (quizNeedsApp(a)) return renderGetAppGate();
-  const total = a.quiz?.questions?.length || 0;
+  const total = quizCount(a);
   const n = a.quiz?.drawCount && a.quiz.drawCount < total ? a.quiz.drawCount : total;
   const secs = a.quiz?.secondsPerItem || 60;
   return `
@@ -2182,17 +2185,45 @@ function clearQuizState(assignmentId) {
   try { localStorage.removeItem(quizStoreKey(assignmentId)); } catch { /* ignore */ }
 }
 
+// Quiz questions are read only after the attempt exists (firestore.rules), so
+// they are never part of the cached assignment list. A quiz not moved yet
+// still has them on the assignment.
+async function loadQuizQuestions(assignmentId) {
+  const kept = await getDoc(doc(db, "quizItems", assignmentId));
+  const questions = kept.exists()
+    ? kept.data().questions
+    : (await getDoc(doc(db, "assignments", assignmentId))).data()?.quiz?.questions;
+  if (!questions?.length) throw new Error("No questions came back.");
+  return questions;
+}
+
+// Quizzes started in this page whose questions have not loaded yet: trying
+// again is not a "resume" (nothing was on screen).
+const startedNotShown = new Set();
+
+function showQuizLoadError(btn) {
+  const intro = btn.closest(".quiz-intro");
+  let note = intro.querySelector(".quiz-load-error");
+  if (!note) {
+    note = document.createElement("p");
+    note.className = "quiz-load-error status-pending";
+    note.setAttribute("role", "alert");
+    intro.appendChild(note);
+  }
+  note.textContent = "Your quiz has started, but the questions didn't load. Check your internet, then tap Try again. The timer is running.";
+}
+
 document.addEventListener("click", async (e) => {
   const btn = e.target.closest("[data-start-quiz]");
   if (!btn) return;
   if (readOnlyBlocked()) return;
   const assignmentId = btn.dataset.startQuiz;
   const a = assignmentsById.get(assignmentId);
-  if (!a || !a.quiz?.questions?.length) { alert("This quiz has no questions yet - tell your teacher."); return; }
+  if (!quizCount(a)) { alert("This quiz has no questions yet - tell your teacher."); return; }
   if (quizNeedsApp(a)) { alert("This quiz must be taken in the Class Submissions app."); return; }
   if (isPastDue(a)) { alert("Deadline passed - this quiz is closed."); loadEverything(); return; }
   btn.disabled = true;
-  const original = btn.textContent;
+  let label = btn.textContent;
   btn.textContent = "Starting...";
   try {
     const attemptRef = doc(db, "quizAttempts", `${assignmentId}_${currentUser.uid}`);
@@ -2200,7 +2231,7 @@ document.addEventListener("click", async (e) => {
     const resuming = snap.exists();
     if (!resuming) {
       if (!confirm("Start the quiz now? The timer starts right away and you can only take it once.")) {
-        btn.disabled = false; btn.textContent = original; return;
+        return;
       }
       const before = Date.now();
       await setDoc(attemptRef, {
@@ -2216,14 +2247,26 @@ document.addEventListener("click", async (e) => {
       // eat (or add) quiz time.
       const startedAt = snap.data().startedAt.toMillis();
       saveQuizState(assignmentId, { ...(loadQuizState(assignmentId) || {}), skew: startedAt - Math.round((before + Date.now()) / 2) });
+      startedNotShown.add(assignmentId);
     }
-    runQuiz(assignmentId, a, snap.data().startedAt.toMillis(), resuming);
+    let questions;
+    try {
+      questions = await withTimeout(loadQuizQuestions(assignmentId));
+    } catch (err) {
+      console.warn("quiz questions did not load:", err);
+      showQuizLoadError(btn);
+      label = "Try again";
+      return;
+    }
+    btn.closest(".quiz-intro")?.querySelector(".quiz-load-error")?.remove();
+    runQuiz(assignmentId, { ...a, quiz: { ...a.quiz, questions } }, snap.data().startedAt.toMillis(),
+      resuming && !startedNotShown.delete(assignmentId));
   } catch (err) {
     console.error(err);
     alert("Couldn't start the quiz: " + friendlyError(err));
   } finally {
     btn.disabled = false;
-    btn.textContent = original;
+    btn.textContent = label;
   }
 });
 

@@ -6,7 +6,7 @@
 // structural write). Everything else - the "inbox" (pending submissions,
 // leave/join/seen/redo enrollments) and the big one-off scans - keeps the old
 // 3-second coalescing window, so a refresh always pulls it fresh.
-export const STRUCTURE_KEYS = new Set(["subjects", "sections", "assignments"]);
+export const STRUCTURE_KEYS = new Set(["subjects", "sections", "assignments", "privates"]);
 export const STRUCTURE_TTL_MS = 10 * 60 * 1000;
 export const INBOX_TTL_MS = 3000;
 export const MISSING_TTL_MS = 15 * 60 * 1000;

@@ -13,6 +13,7 @@ import {
   parseGeneratedQuiz, newItemId, splitAccepted, scoreQuiz, quizTimeLimitSeconds, formatDuration,
   balanceAnswerPositions, answerPatternWarning,
 } from "./quiz.js?v=8";
+import { mergeSection, rosterEntries, rosterNames, quizCount } from "./private-data.js?v=1";
 import { getEmailConfig, saveEmailConfig, notifySection } from "./notify.js";
 import { toEmbedUrl, toPrintUrl, openInChromeButton, wireOpenInChromeButtons, extractFirstEmbeddableUrl, embedBlockFor } from "./embed.js?v=9";
 import { loadWorkbook, readExamScores, pickBestSheet } from "./class-record.js?v=2";
@@ -167,6 +168,49 @@ function cachedOwnerDocs(key, collectionName, ...wheres) {
 }
 
 function el(id) { return document.getElementById(id); }
+
+// ---------- owner-only records (js/private-data.js) ----------
+// A section together with its join code and class list (1 extra read).
+async function loadSection(sectionId) {
+  const [sec, priv] = await Promise.all([
+    getDoc(doc(db, "sections", sectionId)),
+    getDoc(doc(db, "classPrivate", sectionId)),
+  ]);
+  return mergeSection(sec.data(), priv.exists() ? priv.data() : null);
+}
+
+// Every private section record of the viewed teacher, for lists (one query,
+// cached like the sections themselves).
+async function sectionPrivates() {
+  const snap = await cachedOwnerDocs("privates", "classPrivate");
+  return new Map(snap.docs.map((d) => [d.id, d.data()]));
+}
+
+// Saves the class list to the private record and the join picker's names, and
+// drops the old fields from the section, all or nothing.
+async function saveRoster(sectionId, roster) {
+  const section = await loadSection(sectionId);
+  const ownerEmail = section.ownerEmail || ADMIN_EMAIL;
+  const batch = writeBatch(db);
+  batch.set(doc(db, "classPrivate", sectionId), { ownerEmail, joinCode: section.joinCode, roster });
+  batch.update(doc(db, "sections", sectionId), { roster: deleteField(), joinCode: deleteField() });
+  if (section.joinCode) {
+    const pointer = await getDoc(doc(db, "joinCodes", section.joinCode));
+    // Never take over a code that points to another class.
+    if (!pointer.exists() || pointer.data().sectionId === sectionId) {
+      batch.set(pointer.ref, { sectionId, ownerEmail, names: rosterNames(roster) }, { merge: true });
+    }
+  }
+  await batch.commit();
+  invalidateStructure();
+}
+
+// The questions of a quiz (1 read). A quiz not moved yet still has them on the
+// assignment.
+async function quizQuestions(assignmentId, a) {
+  const kept = await getDoc(doc(db, "quizItems", assignmentId));
+  return (kept.exists() ? kept.data().questions : a.quiz?.questions) || [];
+}
 
 // Names arrive with inconsistent casing depending on source (roster
 // upload already uppercases on save, but the Google-account-name
@@ -435,20 +479,28 @@ async function cascadeDeleteAssignment(assignmentId) {
   // same as above (non-quiz assignments simply have none).
   await deleteWhere("quizAttempts", "assignmentId", assignmentId).catch(() => {});
   await deleteDoc(doc(db, "quizKeys", assignmentId)).catch(() => {});
-  await deleteDoc(doc(db, "assignments", assignmentId));
+  const batch = writeBatch(db);
+  batch.delete(doc(db, "assignments", assignmentId));
+  batch.delete(doc(db, "quizItems", assignmentId));
+  await batch.commit();
 }
 
 async function cascadeDeleteSection(sectionId) {
   // Read the section's join code first so its joinCodes pointer doc can be
   // removed too - otherwise the code orphans (a dead pointer to a deleted
   // section, and the code stays reserved against genUniqueJoinCode()).
-  const secSnap = await getDoc(doc(db, "sections", sectionId));
-  const joinCode = secSnap.exists() ? secSnap.data().joinCode : null;
+  const { joinCode } = await loadSection(sectionId);
   const assignSnap = await getDocs(query(collection(db, "assignments"), where("sectionId", "==", sectionId)));
   await Promise.all(assignSnap.docs.map((d) => cascadeDeleteAssignment(d.id)));
   await deleteWhere("enrollments", "sectionId", sectionId);
-  await deleteDoc(doc(db, "sections", sectionId));
-  if (joinCode) await deleteDoc(doc(db, "joinCodes", joinCode)).catch(() => {});
+  const batch = writeBatch(db);
+  batch.delete(doc(db, "sections", sectionId));
+  batch.delete(doc(db, "classPrivate", sectionId));
+  if (joinCode) {
+    const pointer = await getDoc(doc(db, "joinCodes", joinCode));
+    if (pointer.exists() && pointer.data().sectionId === sectionId) batch.delete(pointer.ref);
+  }
+  await batch.commit();
 }
 
 async function cascadeDeleteSubject(subjectId) {
@@ -732,7 +784,7 @@ function renderAddStudentPanel(container, sectionId, section, pendingInvites, ma
           <label>Student's name (as it should appear on your roster)</label>
           ${section.roster?.length ? `
           <select class="invite-name-select">
-            ${section.roster.map((r) => (typeof r === "string" ? r : r.name)).map((name) => `<option value="${name}">${name}</option>`).join("")}
+            ${rosterNames(section.roster).map((name) => `<option value="${name}">${name}</option>`).join("")}
             <option value="__other__">Other (type a name)</option>
           </select>
           <input class="invite-name" placeholder="e.g. Alcaide, Led Jervis J." style="display:none;" />` : `
@@ -887,7 +939,7 @@ function renderAddStudentPanel(container, sectionId, section, pendingInvites, ma
 }
 
 async function refreshAddStudentPanel(sectionId, container) {
-  const section = (await getDoc(doc(db, "sections", sectionId))).data();
+  const section = await loadSection(sectionId);
   const [invitesBySection, masterLists] = await Promise.all([getPendingInvites(), getMasterLists()]);
   renderAddStudentPanel(container, sectionId, section, invitesBySection.get(sectionId) || [], masterLists);
 }
@@ -2040,10 +2092,15 @@ async function loadSections() {
     list.appendChild(retry);
     return;
   }
+  // Join codes are on the private records; without them the list still shows.
+  const privates = await withTimeout(sectionPrivates(), 15000).catch((err) => {
+    console.error("join codes load failed:", err);
+    return new Map();
+  });
   list.innerHTML = "";
   const sectionNames = new Map(); // id -> name, for the delete-confirm prompt below
   snap.forEach((d) => {
-    const s = d.data();
+    const s = mergeSection(d.data(), privates.get(d.id));
     sectionNames.set(d.id, s.sectionName);
     const row = document.createElement("div");
     row.className = "card";
@@ -2147,21 +2204,16 @@ el("add-section-form").addEventListener("submit", async (e) => {
   if (submitBtn) submitBtn.disabled = true;
   try {
   const joinCode = await genUniqueJoinCode();
-  const ref = await addDoc(collection(db, "sections"), {
-    subjectId: state.subjectId,
-    sectionName: el("section-name").value.trim(),
-    joinCode,
-    ownerEmail: state.viewAsEmail,
-  });
+  const ref = doc(collection(db, "sections"));
+  const ownerEmail = state.viewAsEmail;
+  // All or nothing: the class, its private record (code and class list) and
+  // the pointer students join through.
+  const batch = writeBatch(db);
+  batch.set(ref, { subjectId: state.subjectId, sectionName: el("section-name").value.trim(), ownerEmail });
+  batch.set(doc(db, "classPrivate", ref.id), { ownerEmail, joinCode, roster: [] });
+  batch.set(doc(db, "joinCodes", joinCode), { sectionId: ref.id, ownerEmail, names: [] });
+  await batch.commit();
   invalidateStructure(); // cached names/headcounts changed
-  // Pointer doc so students resolve this code by get() instead of listing the
-  // whole sections collection (see firestore.rules joinCodes + sections split).
-  // Best-effort: if the joinCodes rules aren't deployed yet (or a transient
-  // error), the section is still created and the admin backfill / student
-  // fallback query cover it - don't fail section creation over the pointer.
-  try {
-    await setDoc(doc(db, "joinCodes", joinCode), { sectionId: ref.id, ownerEmail: state.viewAsEmail });
-  } catch (_) { /* pointer is best-effort; backfill + join fallback cover it */ }
   toast("Section added.");
   form.reset();
   loadSections();
@@ -2182,17 +2234,21 @@ el("migrate-joincodes-btn").addEventListener("click", async () => {
   btn.disabled = true;
   msg.textContent = "Migrating...";
   try {
-    const snap = await getDocs(collection(db, "sections"));
+    const [snap, privSnap] = await Promise.all([
+      getDocs(collection(db, "sections")),
+      getDocs(collection(db, "classPrivate")),
+    ]);
+    const privates = new Map(privSnap.docs.map((d) => [d.id, d.data()]));
     let created = 0, noCode = 0;
     const seen = new Map(); // joinCode -> sectionId, to catch shared-code collisions
     const collisions = [];
     for (const d of snap.docs) {
-      const s = d.data();
+      const s = mergeSection(d.data(), privates.get(d.id));
       const code = s.joinCode;
       if (!code) { noCode++; continue; }
       if (seen.has(code) && seen.get(code) !== d.id) { collisions.push(code); continue; }
       seen.set(code, d.id);
-      await setDoc(doc(db, "joinCodes", code), { sectionId: d.id, ownerEmail: s.ownerEmail || ADMIN_EMAIL });
+      await setDoc(doc(db, "joinCodes", code), { sectionId: d.id, ownerEmail: s.ownerEmail || ADMIN_EMAIL, names: rosterNames(s.roster) });
       created++;
     }
     msg.textContent = `Done. ${created} join code(s) migrated`
@@ -2220,15 +2276,18 @@ async function openEnrolled(onlySectionId) {
   // in Class Record order (MALE block, then FEMALE block).
   let rosterMap;
   if (onlySectionId) {
-    sectionData = (await getDoc(doc(db, "sections", onlySectionId))).data();
+    sectionData = await loadSection(onlySectionId);
     sectionMap = new Map([[onlySectionId, sectionData.sectionName]]);
     rosterMap = new Map([[onlySectionId, sectionData.roster || []]]);
     titleText = sectionData.sectionName;
     enrolledBackView = "view-section";
   } else {
-    const sectionsSnap = await getDocs(ownerScopedQuery("sections", where("subjectId", "==", state.subjectId)));
+    const [sectionsSnap, privates] = await Promise.all([
+      getDocs(ownerScopedQuery("sections", where("subjectId", "==", state.subjectId))),
+      sectionPrivates(),
+    ]);
     sectionMap = new Map(sectionsSnap.docs.map((d) => [d.id, d.data().sectionName]));
-    rosterMap = new Map(sectionsSnap.docs.map((d) => [d.id, d.data().roster || []]));
+    rosterMap = new Map(sectionsSnap.docs.map((d) => [d.id, mergeSection(d.data(), privates.get(d.id)).roster]));
     titleText = el("subject-view-name").textContent;
     enrolledBackView = "view-subject";
   }
@@ -2497,7 +2556,7 @@ async function buildMasterListFromSection(sectionId) {
 async function openSection(sectionId) {
   state.sectionId = sectionId;
   state.assignmentId = null;
-  const section = (await getDoc(doc(db, "sections", sectionId))).data();
+  const section = await loadSection(sectionId);
   el("section-view-name").textContent = section.sectionName;
   // Kept on state so loadAssignments() can build a shareable announcement
   // (title + class + due + join link) without re-fetching the section.
@@ -2512,8 +2571,7 @@ async function openSection(sectionId) {
   // instead of only being visible right after a fresh upload. Older
   // sections saved a plain string[] before gender tracking existed -
   // normalize those to {name, gender: ""} on load.
-  rosterPreviewNames = (section.roster || []).map((r) =>
-    typeof r === "string" ? { name: r.toUpperCase(), gender: "" } : { ...r, name: r.name.toUpperCase() });
+  rosterPreviewNames = rosterEntries(section.roster);
   pendingDuplicateReview = [];
   el("roster-message").textContent = "";
   el("roster-preview").innerHTML = "";
@@ -2735,8 +2793,8 @@ async function renderActivityScores(assignments, sectionId) {
   if (other.length > 0) groups.push({ label: "Other", items: other });
   const ordered = groups.flatMap((g) => g.items);
 
-  const [sectionSnap, enrollSnap, subSnaps] = await Promise.all([
-    getDoc(doc(db, "sections", sectionId)),
+  const [section, enrollSnap, subSnaps] = await Promise.all([
+    loadSection(sectionId),
     getDocs(ownerScopedQuery("enrollments", where("sectionId", "==", sectionId))),
     Promise.all(ordered.map((a) => getDocs(ownerScopedQuery("submissions", where("assignmentId", "==", a.id))))),
   ]);
@@ -2756,10 +2814,9 @@ async function renderActivityScores(assignments, sectionId) {
     box.innerHTML = `<p class="muted">No students enrolled yet.</p>`;
     return;
   }
-  const examMax = { ...(sectionSnap.data()?.manualExams || {}) };
+  const examMax = { ...(section.manualExams || {}) };
 
-  const roster = (sectionSnap.data()?.roster || []).map((r) =>
-    typeof r === "string" ? { name: r.toUpperCase(), gender: "" } : { ...r, name: (r.name || "").toUpperCase() });
+  const roster = rosterEntries(section.roster);
   students.forEach((s) => {
     const idx = roster.findIndex((ro) =>
       matchesNameSearch(s.studentName, ro.name) || matchesNameSearch(ro.name, s.studentName));
@@ -3625,7 +3682,10 @@ function readQuizBuilder(hostId) {
   }
   const { questions, answers } = splitQuiz(b.items);
   return {
-    quiz: { questions, secondsPerItem: b.secondsPerItem || 60, oneWay: true, drawCount: b.drawCount || 0, requireApp: !!b.requireApp },
+    // The assignment keeps what cards and timers need; the questions go to
+    // quizItems.
+    quiz: { secondsPerItem: b.secondsPerItem || 60, oneWay: true, drawCount: b.drawCount || 0, requireApp: !!b.requireApp, questionCount: questions.length },
+    questions,
     answers,
     // A bank draw is what each student actually answers (and is scored on).
     totalPoints: b.drawCount || questions.length,
@@ -3768,22 +3828,19 @@ el("add-assignment-form").addEventListener("submit", async (e) => {
   if (submitBtn && submitBtn.disabled) return;
   if (submitBtn) submitBtn.disabled = true;
   try {
-    const ref = await addDoc(collection(db, "assignments"), payload);
-    await touchSection(payload.sectionId, { changed: [ref.id] });
+    let ref;
     if (quizData) {
-      // Answer key in its own owner-only doc. If that write is refused (e.g.
-      // the quizKeys rule isn't deployed yet), don't leave behind a quiz with
-      // no key - remove the assignment and say why.
-      try {
-        await setDoc(doc(db, "quizKeys", ref.id), { assignmentId: ref.id, ownerEmail: state.viewAsEmail, answers: quizData.answers });
-      } catch (err) {
-        console.error(err);
-        await deleteDoc(ref).catch(() => {});
-        await touchSection(payload.sectionId, { deleted: [ref.id] });
-        alert("Couldn't save the quiz answer key, so the quiz was not created. (Are the latest Firestore rules deployed?) " + friendlyError(err));
-        return;
-      }
+      // The quiz, its answer key and its questions are saved together.
+      ref = doc(collection(db, "assignments"));
+      const batch = writeBatch(db);
+      batch.set(ref, payload);
+      batch.set(doc(db, "quizKeys", ref.id), { assignmentId: ref.id, ownerEmail: state.viewAsEmail, answers: quizData.answers });
+      batch.set(doc(db, "quizItems", ref.id), { ownerEmail: state.viewAsEmail, questions: quizData.questions });
+      await batch.commit();
+    } else {
+      ref = await addDoc(collection(db, "assignments"), payload);
     }
+    await touchSection(payload.sectionId, { changed: [ref.id] });
     resetCreateType();
     loadAssignments();
     if (type === "material") { toast("Material added."); return; }
@@ -3946,16 +4003,19 @@ async function openAssignment(assignmentId) {
   el("edit-assignment-total-points").required = !isMaterial;
   resetQuizBuilder("edit-assignment-quiz-builder");
   if (!isMaterial && data.allowedFileTypes === "quiz") {
-    const [keySnap, started] = await Promise.all([
+    const [keySnap, started, questions] = await Promise.all([
       getDoc(doc(db, "quizKeys", assignmentId)).catch(() => null),
       // Anyone started? (1 read) Unknown = treat as started, the safe side.
       getCountFromServer(ownerScopedQuery("quizAttempts", where("assignmentId", "==", assignmentId)))
         .then((snap) => snap.data().count > 0).catch(() => true),
+      quizQuestions(assignmentId, data).catch((err) => { console.error(err); return null; }),
     ]);
     const answers = keySnap?.exists() ? keySnap.data().answers : {};
-    mountQuizBuilder("edit-assignment-quiz-builder", {
+    // No builder when the questions can't be read, so Save can't overwrite them.
+    if (!questions) alert("Couldn't load this quiz's questions. Press Refresh before editing it.");
+    else mountQuizBuilder("edit-assignment-quiz-builder", {
       locked: started,
-      items: joinQuiz(data.quiz?.questions, answers),
+      items: joinQuiz(questions, answers),
       secondsPerItem: data.quiz?.secondsPerItem || 60,
       topic: data.title || "",
       drawCount: data.quiz?.drawCount || 0,
@@ -4007,21 +4067,25 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
     rubricReferenceLink: el("edit-assignment-rubric-link").value.trim(),
   };
   if (!isMaterial) Object.assign(payload, codeFields("edit-", payload.allowedFileTypes));
+  let quizData = null;
   if (!isMaterial && payload.allowedFileTypes === "quiz") {
-    const quizData = readQuizBuilder("edit-assignment-quiz-builder");
+    quizData = readQuizBuilder("edit-assignment-quiz-builder");
     if (!quizData) return;
     payload.quiz = quizData.quiz;
     payload.totalPoints = quizData.totalPoints;
-    try {
-      await setDoc(doc(db, "quizKeys", assignmentId), { assignmentId, ownerEmail: state.viewAsEmail, answers: quizData.answers });
-    } catch (err) {
-      alert("Couldn't save the quiz answer key - nothing was changed. " + friendlyError(err));
-      return;
-    }
   }
   const submitBtn = e.target.querySelector('button[type="submit"]');
   const done = await runGuarded(submitBtn, "Couldn't save the changes. Please try again.", async () => {
-    await updateDoc(doc(db, "assignments", assignmentId), payload);
+    const ref = doc(db, "assignments", assignmentId);
+    if (quizData) {
+      const batch = writeBatch(db);
+      batch.set(doc(db, "quizKeys", assignmentId), { assignmentId, ownerEmail: state.viewAsEmail, answers: quizData.answers });
+      batch.set(doc(db, "quizItems", assignmentId), { ownerEmail: state.viewAsEmail, questions: quizData.questions });
+      batch.update(ref, payload);
+      await batch.commit();
+    } else {
+      await updateDoc(ref, payload);
+    }
     await touchSection(state.assignmentSectionId, { changed: [assignmentId] });
   });
   if (!done) return;
@@ -4792,7 +4856,7 @@ async function loadSubmissions(opts = {}) {
     const demoBlock = isHttpUrl(s.demoLink)
       ? `<div class="muted">Demo video</div>${embedBlockFor(String(s.demoLink).trim(), { label: "Open demo video" })}`
       : "";
-    const quizBlock = quiz ? quizResultHtml(d.id, s, a, quiz) : "";
+    const quizBlock = quiz ? quizResultHtml(d.id, s, quiz.assignment, quiz) : "";
     row.innerHTML = `
       <strong id="sub-name-${escAttr(d.id)}">${escAttr(displayStudentName(s.studentName))}</strong>
       <button type="button" class="secondary" data-edit-sub-name="${escAttr(d.id)}" data-uid="${escAttr(s.studentUID || "")}" data-raw="${escAttr(s.studentName || "")}" style="margin-left:0.4rem;">Edit name</button>
@@ -4931,13 +4995,16 @@ async function loadQuizReviewData(assignmentId, a, ownedDocs, memo = null) {
   const raw = memo?.quizRaw || await Promise.all([
     getDoc(doc(db, "quizKeys", assignmentId)).catch(() => null),
     getDocs(ownerScopedQuery("quizAttempts", where("assignmentId", "==", assignmentId))).catch(() => null),
+    quizQuestions(assignmentId, a).catch((err) => { console.error(err); return null; }),
   ]);
-  if (memo) memo.quizRaw = raw;
-  const [keySnap, attemptsSnap] = raw;
-  const key = keySnap?.exists() ? keySnap.data().answers : null;
+  const [keySnap, attemptsSnap, loaded] = raw;
+  if (memo && loaded) memo.quizRaw = raw;
+  // Without the questions nothing can be scored (never pre-fill a 0).
+  const key = loaded && keySnap?.exists() ? keySnap.data().answers : null;
   const attempts = new Map();
   (attemptsSnap?.docs || []).forEach((d) => attempts.set(d.data().studentUID, { id: d.id, ...d.data() }));
-  const questions = a.quiz?.questions || [];
+  const questions = loaded || [];
+  const assignment = { ...a, quiz: { ...a.quiz, questions } };
   const drawCount = a.quiz?.drawCount && a.quiz.drawCount < questions.length ? a.quiz.drawCount : 0;
   const perStudent = drawCount || questions.length;
   const submittedUIDs = new Set(ownedDocs.map((d) => d.data().studentUID));
@@ -4949,17 +5016,17 @@ async function loadQuizReviewData(assignmentId, a, ownedDocs, memo = null) {
   unfinishedCard.className = "card";
   unfinishedCard.innerHTML = `
     <strong>Quiz</strong> <span class="muted">${drawCount ? `Bank: ${questions.length} items · each student gets ${drawCount}` : `${questions.length} items`} · ${formatDuration(quizTimeLimitSeconds(perStudent, a.quiz?.secondsPerItem) * 1000)} time limit</span>
-    ${key ? "" : `<p class="status-pending">Answer key not found - auto-check is off; grade by hand.</p>`}
+    ${key ? "" : `<p class="status-pending">${loaded ? "Answer key not found" : "Couldn't load the questions (press Refresh)"} - auto-check is off; grade by hand.</p>`}
     ${unfinished.length ? `<div style="margin-top:0.5rem;"><div class="muted">Started but not submitted (may still be taking it):</div>
       ${unfinished.map((t) => `<div class="quiz-unfinished">${escAttr(displayStudentName(t.studentName || t.studentUID))}
         <span class="muted">started ${t.startedAt?.toDate ? t.startedAt.toDate().toLocaleString() : ""}</span>
         <button type="button" class="secondary" data-quiz-reset-attempt="${t.id}">Allow retake</button></div>`).join("")}</div>` : ""}`;
-  return { key, attempts, questions, assignment: a, overrides: new Map(), unfinishedCard };
+  return { key, attempts, questions, assignment, overrides: new Map(), unfinishedCard };
 }
 
 // "20 items", or "30-item bank · 10 each" when students get a random draw.
 function quizSizeLabel(a) {
-  const n = a.quiz?.questions?.length || 0;
+  const n = quizCount(a);
   const d = a.quiz?.drawCount;
   const size = d && d < n ? `${n}-item bank · ${d} each` : `${n} items`;
   return a.quiz?.requireApp ? `${size} · 📱 app required on Android` : size;
@@ -5485,7 +5552,9 @@ function renderRosterPreview() {
   });
 
   el("roster-save").addEventListener("click", async () => {
-    await updateDoc(doc(db, "sections", state.sectionId), { roster: rosterPreviewNames });
+    const saved = await runGuarded(el("roster-save"), "Couldn't save the class list. Please try again.",
+      () => saveRoster(state.sectionId, rosterPreviewNames));
+    if (!saved) return;
     el("roster-message").textContent = `Saved ${rosterPreviewNames.length} name(s) to this section's roster.`;
     el("roster-preview").innerHTML = "";
     pendingDuplicateReview = [];
@@ -5904,10 +5973,9 @@ async function loadRecords() {
   const container = el("records-table");
   container.innerHTML = `<p class="muted">Loading...</p>`;
 
-  const section = (await getDoc(doc(db, "sections", state.sectionId))).data();
+  const section = await loadSection(state.sectionId);
   el("records-view-title").textContent = section.sectionName;
-  const roster = (section.roster || []).map((r) =>
-    typeof r === "string" ? { name: r.toUpperCase(), gender: "" } : { ...r, name: r.name.toUpperCase() });
+  const roster = rosterEntries(section.roster);
 
   if (roster.length === 0) {
     container.innerHTML = `<p class="muted">No roster set for this section yet - go back and use "Set Roster" first.</p>`;
