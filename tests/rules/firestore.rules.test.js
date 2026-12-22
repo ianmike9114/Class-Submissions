@@ -927,13 +927,13 @@ describe("submittedAt is the time of the write", () => {
   it("refuses a missing, backdated, future or non-number time", async () => {
     const { submittedAt, ...none } = work();
     await assertFails(setDoc(sub9(), none));
-    for (const t of [1, Date.now() - 3600e3, Date.now() + 3600e3, "today"]) {
+    for (const t of [1, Date.now() - 25 * 3600e3, Date.now() + 25 * 3600e3, "today"]) {
       await assertFails(setDoc(sub9(), work({ submittedAt: t })));
     }
   });
-  it("tolerates a slow upload and a slightly fast clock", async () => {
-    await assertSucceeds(setDoc(sub9(), work({ submittedAt: Date.now() - 20 * 60e3 })));
-    await assertSucceeds(updateDoc(sub9(), edit({ submittedAt: Date.now() + 5 * 60e3 })));
+  it("tolerates work queued offline and a wrong phone clock", async () => {
+    await assertSucceeds(setDoc(sub9(), work({ submittedAt: Date.now() - 20 * 3600e3 })));
+    await assertSucceeds(updateDoc(sub9(), edit({ submittedAt: Date.now() + 20 * 3600e3 })));
   });
   it("an edit must restamp it", async () => {
     await seed("submissions/a1_student9", work({ submittedAt: 1 }));

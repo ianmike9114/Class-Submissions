@@ -92,12 +92,13 @@ service cloud.firestore {
                              + duration.value(58199, 's'); // 57599 s (15:59:59 UTC) + 600 s
     }
 
-    // The client writes submittedAt as milliseconds from the phone's clock
-    // (corrected to server time), so allow for upload delay and small drift.
+    // The client writes submittedAt as milliseconds from the phone's clock. A
+    // day either way: work queued on a phone with no signal, or a wrong clock,
+    // must not be lost. The deadline itself is checked with request.time.
     function isNowMillis(t) {
       return t is number
-        && t >= request.time.toMillis() - 1800000
-        && t <= request.time.toMillis() + 600000;
+        && t >= request.time.toMillis() - 86400000
+        && t <= request.time.toMillis() + 86400000;
     }
 
     // ---------- teachers (admin allowlist) ----------
