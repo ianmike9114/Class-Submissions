@@ -8,8 +8,12 @@
 // stamp. Pure helpers + best-effort storage, so a blocked/full localStorage just
 // means "no cache", never an error.
 
+import { publicAssignment } from "./private-data.js?v=1";
+
 export const ASG_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const PREFIX = "lms.asgCache.";
+// v2: cached assignments never hold quiz questions.
+const OLD_PREFIX = "lms.asgCache.";
+const PREFIX = "lms.asgCache.v2.";
 
 export function readCache(uid, storage = globalThis.localStorage) {
   try {
@@ -23,10 +27,28 @@ export function readCache(uid, storage = globalThis.localStorage) {
 
 export function writeCache(uid, cache, storage = globalThis.localStorage) {
   try {
-    storage && storage.setItem(PREFIX + uid, JSON.stringify(cache));
+    const clean = Object.fromEntries(Object.entries(cache).map(([id, entry]) => [id,
+      entry?.docs ? { ...entry, docs: entry.docs.map((d) => ({ ...d, data: publicAssignment(d.data) })) } : entry]));
+    storage && storage.setItem(PREFIX + uid, JSON.stringify(clean));
   } catch {
     /* quota exceeded / storage blocked - run uncached */
   }
+}
+
+function removeKeys(matches, storage) {
+  try {
+    for (let i = storage.length - 1; i >= 0; i--) {
+      const k = storage.key(i);
+      if (k && matches(k)) storage.removeItem(k);
+    }
+  } catch {
+    /* storage blocked */
+  }
+}
+
+// Removes assignment lists cached by earlier pages (any account on the device).
+export function dropOldAssignmentCaches(storage = globalThis.localStorage) {
+  removeKeys((k) => k.startsWith(OLD_PREFIX) && !k.startsWith(PREFIX), storage);
 }
 
 // The student's OWN submissions, per section, keyed by the enrollment's
@@ -38,7 +60,7 @@ export const SUB_PREFIX = "lms.subCache.";
 // subjects + term settings behind getHiddenSectionIds() (30 min).
 export const TERM_CACHE_TTL_MS = 30 * 60 * 1000;
 export const TERM_PREFIX = "lms.termCache.";
-const ALL_PREFIXES = [PREFIX, SUB_PREFIX, TERM_PREFIX];
+const ALL_PREFIXES = [OLD_PREFIX, SUB_PREFIX, TERM_PREFIX]; // OLD_PREFIX also covers v2
 
 export function readStore(prefix, uid, storage = globalThis.localStorage) {
   try {
@@ -77,14 +99,7 @@ export function fitToBudget(cache, maxChars = 1_500_000, maxEntryChars = 400_000
 // Sign-out housekeeping (shared lab PCs). Assignments are readable by any
 // signed-in user anyway, so this is tidiness, not a security boundary.
 export function clearAllCaches(storage = globalThis.localStorage) {
-  try {
-    for (let i = storage.length - 1; i >= 0; i--) {
-      const k = storage.key(i);
-      if (k && ALL_PREFIXES.some((p) => k.startsWith(p))) storage.removeItem(k);
-    }
-  } catch {
-    /* storage blocked */
-  }
+  removeKeys((k) => ALL_PREFIXES.some((p) => k.startsWith(p)), storage);
 }
 
 // Section ids whose cached assignments can't be trusted: no entry, a different
