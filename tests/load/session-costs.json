@@ -47,15 +47,15 @@
     },
     "teacherGradeAssignment": {
       "where": "js/teacher.js loadSubmissions() (memoized) + openReview() + publish (updateDoc)",
-      "reads": "studentsGradedPerAssignment + 3 + 2*studentsGradedPerAssignment + studentsGradedPerAssignment",
+      "reads": "studentsGradedPerAssignment + 4 + 2*studentsGradedPerAssignment + studentsGradedPerAssignment",
       "writes": "2*studentsGradedPerAssignment",
-      "note": "one fetch of the class's submissions (+assignment, quiz key/attempts), 2 reads per review opened, +1 read +1 write per publish for touchStudentSubs() (enrollment.subsVersion). Publish re-renders and updates the bell from memory."
+      "note": "one fetch of the class's submissions (+assignment, quiz key/attempts/questions), 2 reads per review opened, +1 read +1 write per publish for touchStudentSubs() (enrollment.subsVersion). Publish re-renders and updates the bell from memory."
     },
     "teacherStructureRefresh": {
       "where": "js/teacher.js cachedOwnerDocs structure keys + computeMissingWorkCounts()",
-      "reads": "sectionsPerTeacher + sectionsPerTeacher*assignmentsPerClass + 2*sectionsPerTeacher + currentTermPastDue",
+      "reads": "2*sectionsPerTeacher + sectionsPerTeacher*assignmentsPerClass + 2*sectionsPerTeacher + currentTermPastDue",
       "writes": "0",
-      "note": "first visit / after 10-15 min / after own structural edits: sections + assignments + two count() per section + one count() per current-term past-due assignment"
+      "note": "first visit / after 10-15 min / after own structural edits: sections + their classPrivate records + assignments + two count() per section + one count() per current-term past-due assignment"
     }
   }
 }

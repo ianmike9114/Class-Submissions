@@ -35,8 +35,8 @@ of them with `--name value`.
 | Student dashboard load | `js/student.js` `loadEverything()` + `js/assignment-cache.js` | ~23: enrollments + sections, plus subjects/settings on a 30-min miss, only the assignments a teacher added/edited (`assignmentDelta()`), own submissions only for sections the teacher graded since |
 | Student submit | submit form → `loadEverything()` reload | ~13 reads + 2 writes (submission + own `subsVersion` stamp) |
 | Teacher Home visit | `loadSubjects()`, `getNotifications()` | ~46 with warm caches (term settings, subjects, inbox) |
-| Teacher structure refresh | `cachedOwnerDocs` structure keys + `computeMissingWorkCounts()` | ~147: first visit, then every 10-15 min or after own edits |
-| Grade one assignment | `loadSubmissions()` (memoized) + `openReview()` + publish | ~123 reads + 1 write per score (40 students) |
+| Teacher structure refresh | `cachedOwnerDocs` structure keys (sections, `classPrivate`, assignments) + `computeMissingWorkCounts()` | ~151: first visit, then every 10-15 min or after own edits |
+| Grade one assignment | `loadSubmissions()` (memoized) + `openReview()` + publish | ~124 reads + 1 write per score (40 students) |
 
 **How the student side stays cheap.** Before the assignment cache, every
 dashboard load and every reload after an action read *every* assignment and

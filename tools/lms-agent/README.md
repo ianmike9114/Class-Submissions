@@ -46,6 +46,18 @@ Answer keys (`--kind answer-key`) always go to `privatePath` and no share link i
 node tools/lms-agent/precheck-rules.mjs   # counts and document ids only, writes nothing
 ```
 
+## Moving class lists and quiz questions to the private records (all teachers)
+
+```
+node tools/lms-agent/move-private-data.mjs                                   # dry run, writes nothing
+node tools/lms-agent/move-private-data.mjs --apply --backup-dir <dir> --live # dir outside the repo
+node tools/lms-agent/move-private-data.mjs --undo <backup file> --live
+```
+
+`--live` is required for `--apply` and `--undo` unless `FIRESTORE_EMULATOR_HOST` is set. The backup
+holds names and quiz questions: keep it outside any repository. Release the rules, then the pages,
+then run this. Anything it lists as skipped stays as it was until fixed and run again.
+
 ## Weekly backup (read-only, all teachers)
 
 ```

@@ -11,7 +11,7 @@ import { parseArgs, isMain } from "./cli.mjs";
 
 const DEFAULT_DIR = "G:\\My Drive\\LMS Backups\\";
 const KEEP = 12;
-const COLLECTIONS = ["teachers", "subjects", "sections", "assignments", "enrollments", "quizKeys", "masterLists", "settings", "submissions"];
+const COLLECTIONS = ["teachers", "subjects", "sections", "assignments", "enrollments", "quizKeys", "classPrivate", "quizItems", "masterLists", "settings", "submissions"];
 // Submissions carry base64 photos and pasted code, so only these fields are ever downloaded.
 const SUBMISSION_FIELDS = ["assignmentId", "studentUID", "studentName", "ownerEmail", "status", "finalGrade", "returnCount", "submittedAt", "publishedAt", "quizSubmittedAt", "link"];
 // Same labels as MANUAL_EXAMS in js/teacher.js (paper exams typed in by the teacher).
