@@ -5,7 +5,8 @@
 // localhost). Sign-in uses the Auth emulator's fake Google tokens.
 
 import { test, expect } from "@playwright/test";
-import { seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin } from "./helpers.js";
+import { doc, setDoc, updateDoc, getDoc } from "firebase/firestore";
+import { testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
 const TEACHER2 = "teacher.two@test.com";
@@ -749,4 +750,79 @@ test("a page error on student.html reaches the super admin's Error inbox only", 
   const teacher = await open(TEACHER, "Teacher One");
   await expect(teacher.p.locator("#error-inbox")).toBeHidden();
   await teacher.ctx.close();
+});
+
+test("old random-id enrollment and a slow phone clock: submit, quiz, and graded work cannot be removed", async ({ page }) => {
+  const errors = trackPageErrors(page);
+  const email = "old.student@test.com";
+  await signIn(page, email, "Old Student");
+  await page.waitForURL(/student\.html/);
+  const uid = await page.evaluate(async () => { const { auth } = await import("/js/firebase-config.js"); await auth.authStateReady(); return auth.currentUser.uid; });
+  const env = await testEnvironment();
+  const admin = (fn) => env.withSecurityRulesDisabled((ctx) => fn(ctx.firestore()));
+  await admin(async (db) => {
+    const owned = { ownerEmail: TEACHER };
+    await setDoc(doc(db, "subjects", "oldSubj"), { ...owned, name: "Old Subject" });
+    await setDoc(doc(db, "sections", "oldSec"), { ...owned, subjectId: "oldSubj", sectionName: "Old Section" });
+    // Enrolled before the sectionId_uid id existed.
+    await setDoc(doc(db, "enrollments", "randomOldEnrollment"), {
+      ...owned, studentUID: uid, studentEmail: email, studentName: "Old Student",
+      sectionId: "oldSec", sectionName: "Old Section", subjectName: "Old Subject",
+    });
+    const base = { ...owned, sectionId: "oldSec", subjectId: "oldSubj", type: "assignment", totalPoints: 10, dueDate: "2099-01-31", createdAt: 1 };
+    await setDoc(doc(db, "assignments", "oldEssay"), { ...base, title: "Old Essay", allowedFileTypes: "document" });
+    await setDoc(doc(db, "assignments", "oldQuiz"), {
+      ...base, title: "Old Quiz", allowedFileTypes: "quiz", totalPoints: 1,
+      quiz: { secondsPerItem: 60, questions: [{ id: "q1", type: "tf", prompt: "This is true." }] },
+    });
+  });
+  await page.addInitScript(() => { const real = Date.now.bind(Date); Date.now = () => real() - 2 * 3600 * 1000; });
+
+  await page.reload();
+  const openEssay = async () => {
+    const item = page.locator('.outline-item[data-title="Old Essay"]').first();
+    await item.waitFor({ state: "attached" });
+    await page.evaluate(() => document.querySelectorAll("#course-outline, #course-outline details").forEach((d) => { d.open = true; }));
+    await item.click();
+    return page.locator('.card[data-title="Old Essay"]').first();
+  };
+  let card = await openEssay();
+  await card.locator(".submission-link").fill("https://docs.google.com/document/d/oldDoc/edit");
+  await card.locator('.submit-form button[type="submit"]').click();
+  await expect(page.locator('.outline-item[data-title="Old Essay"]').first()).toContainText("Submitted");
+
+  await page.locator("#tab-quizzes").click();
+  await page.locator("[data-start-quiz]").first().click();
+  const gate = page.locator(".quiz-fs-gate");
+  await expect(page.locator(".quiz-progress-text")).toHaveText("Item 1 of 1");
+  if (await gate.isVisible()) {
+    await gate.locator(".quiz-fs-btn").click();
+    await expect(gate).toBeHidden();
+  }
+  await page.locator('.quiz-choice[data-val="true"]').click();
+  await page.locator(".quiz-next").click();
+  await expect(page.locator(".quiz-overlay")).toHaveCount(0, { timeout: 15000 });
+  await admin(async (db) => {
+    const quiz = await getDoc(doc(db, "submissions", `oldQuiz_${uid}`));
+    expect(quiz.data().enrollmentId).toBe("randomOldEnrollment");
+    // A graded record that is pending again (re-graded after a redo).
+    await updateDoc(doc(db, "submissions", `oldEssay_${uid}`), { finalGrade: { score: 8 }, status: "pending" });
+    await updateDoc(doc(db, "enrollments", "randomOldEnrollment"), { subsVersion: 1 });
+  });
+
+  await page.reload();
+  await page.locator("#tab-assignments").click();
+  card = await openEssay();
+  await expect(card.locator("[data-edit-submission]")).toBeVisible();
+  await expect(card.locator("[data-remove-submission]")).toHaveCount(0);
+  await card.locator("[data-edit-submission]").click();
+  const edit = card.locator("[data-edit-container]");
+  await edit.locator(".submission-link").fill("https://docs.google.com/document/d/oldDocFixed/edit");
+  await edit.locator('button[type="submit"]').click();
+  await expect.poll(async () => {
+    let link = "";
+    await admin(async (db) => { link = (await getDoc(doc(db, "submissions", `oldEssay_${uid}`))).data().link; });
+    return link;
+  }).toContain("oldDocFixed");
+  expect(errors, errors.join(" | ")).toEqual([]);
 });

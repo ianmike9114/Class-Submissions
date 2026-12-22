@@ -47,6 +47,26 @@ export function isPastDue(a) {
   return !!a.dueDate && Date.now() > new Date(a.dueDate + "T23:59:59+08:00").getTime();
 }
 
+// What a student write adds so firestore.rules can find their enrollment: the
+// rules look at enrollments/{sectionId}_{uid}; students enrolled before that
+// id existed have a random one, which has to be named.
+export function enrollmentRef(sectionId, uid, enrollmentId) {
+  return enrollmentId && enrollmentId !== `${sectionId}_${uid}` ? { enrollmentId } : {};
+}
+
+// Returned or graded work is the teacher's record (firestore.rules refuses the
+// delete too), so no "Remove submission" button for it.
+export function canRemoveSubmission(s) {
+  return s.status !== "returned" && !(s.returnCount > 0) && !("finalGrade" in s);
+}
+
+// Server time minus phone time, from an HTTP Date header. firestore.rules
+// compares submittedAt with server time, so a wrong phone clock is corrected.
+export function clockSkewMs(dateHeader, localNow) {
+  const skew = Date.parse(dateHeader) - localNow;
+  return Math.abs(skew) > 60000 ? skew : 0;
+}
+
 // Invite doc id: "{sectionId}_{lowercased email}". firestore.rules' enrollments
 // create rule does exists(invites/<this id>) to decide whether a student may
 // enroll as "approved" (invited by the teacher) instead of "pending".

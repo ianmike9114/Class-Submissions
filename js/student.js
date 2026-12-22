@@ -1,5 +1,5 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
-import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId, isHttpUrl } from "./shared.js?v=4";
+import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId, isHttpUrl, enrollmentRef, canRemoveSubmission, clockSkewMs } from "./shared.js?v=4";
 import { guardPage, signOutUser } from "./auth.js?v=9";
 import { isLmsApp, isAndroid, wantsApk, setScreenshotBlock, APP_APK_URL, APK_INSTALL_STEPS_HTML } from "./app-bridge.js?v=4";
 import { startApkDownload } from "./pwa-install.js?v=3";
@@ -497,6 +497,16 @@ const memSubCache = {};
 const dirtySubSections = new Set();
 let enrollmentIdBySection = new Map();
 
+// For writes to this assignment's class: names an old random-id enrollment.
+function enrollmentFieldsFor(assignmentId) {
+  const sectionId = assignmentsById.get(assignmentId)?.sectionId;
+  return enrollmentRef(sectionId, currentUser.uid, enrollmentIdBySection.get(sectionId));
+}
+
+// submittedAt in server time (see clockSkewMs); set by checkForNewVersion().
+let serverSkewMs = 0;
+const serverNow = () => Date.now() + serverSkewMs;
+
 // Call after EVERY write the student makes to their own submission (submit,
 // edit, retract, quiz submit, request/cancel redo). Marks the section dirty
 // here and stamps the student's own enrollment.subsVersion so their OTHER
@@ -898,8 +908,8 @@ async function loadEverything() {
           ? `<div class="muted" style="margin-top:0.5rem;">Deadline passed — locked, no more changes.</div>`
           : `<div style="margin-top:0.5rem;">
                <button type="button" class="${s.status === "returned" ? "" : "secondary"}" data-edit-submission="${esc(subDoc.id)}">${s.status === "returned" ? "Resubmit" : "Edit submission"}</button>
-               ${s.status === "returned" || s.returnCount > 0 ? "" // keeps the late-resubmission penalty (firestore.rules)
-                 : `<button type="button" class="danger" data-remove-submission="${esc(subDoc.id)}">Remove submission</button>`}
+               ${canRemoveSubmission(s)
+                 ? `<button type="button" class="danger" data-remove-submission="${esc(subDoc.id)}">Remove submission</button>` : ""}
              </div>
              <div data-edit-container="${esc(subDoc.id)}"></div>`;
         // A returned submission may still carry the previous grade (a redo the
@@ -1899,8 +1909,9 @@ async function createSubmission(assignmentId, payload) {
         codeOutput: payload.codeOutput,
         photoPages: payload.photoPages,
         ...(payload.demoLink !== undefined ? { demoLink: payload.demoLink } : {}),
+        ...enrollmentFieldsFor(assignmentId),
         status: "pending",
-        submittedAt: Date.now(),
+        submittedAt: serverNow(),
       });
       return "updated";
     }
@@ -1968,8 +1979,9 @@ function wireSubmitForm(form) {
           codeOutput,
           photoPages,
           ...extra,
+          ...enrollmentFieldsFor(assignmentId),
           status: "pending",
-          submittedAt: Date.now(),
+          submittedAt: serverNow(),
         });
       } else {
         // Assignments created before multi-teacher support have no
@@ -1985,8 +1997,9 @@ function wireSubmitForm(form) {
           codeOutput,
           photoPages,
           ...extra,
+          ...enrollmentFieldsFor(assignmentId),
           status: "pending",
-          submittedAt: Date.now(),
+          submittedAt: serverNow(),
           ownerEmail: assignmentOwnerEmail,
         });
       }
@@ -2196,6 +2209,7 @@ document.addEventListener("click", async (e) => {
         studentName: currentUser.displayName || currentUser.email,
         ownerEmail: a.ownerEmail || ADMIN_EMAIL,
         startedAt: serverTimestamp(),
+        ...enrollmentFieldsFor(assignmentId),
       });
       snap = await getDoc(attemptRef);
       // Rough server-vs-phone clock offset, so a wrong phone clock doesn't
@@ -2621,8 +2635,9 @@ function runQuiz(assignmentId, a, startedAtMs, resuming) {
         },
         quizSubmittedAt: serverTimestamp(),
         status: "pending",
-        submittedAt: Date.now(),
+        submittedAt: serverNow(),
         ownerEmail: a.ownerEmail || ADMIN_EMAIL,
+        ...enrollmentFieldsFor(assignmentId),
       });
       await afterOwnSubmissionWrite(assignmentId);
       clearQuizState(assignmentId);
@@ -2675,6 +2690,7 @@ async function checkForNewVersion() {
   if (viewCtx) return;
   try {
     const r = await fetch(`version.json?t=${Date.now()}`, { cache: "no-store" });
+    serverSkewMs = clockSkewMs(r.headers.get("date"), Date.now());
     if (!r.ok) return;
     const { v } = await r.json();
     if (!isNewerVersion(APP_VERSION, v)) return;

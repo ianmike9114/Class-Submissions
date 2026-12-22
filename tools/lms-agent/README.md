@@ -40,6 +40,12 @@ node tools/lms-agent/drive-upload.mjs --file module.docx --kind module|worksheet
 
 Answer keys (`--kind answer-key`) always go to `privatePath` and no share link is ever created.
 
+## Before releasing a rules change (read-only, all teachers)
+
+```
+node tools/lms-agent/precheck-rules.mjs   # counts and document ids only, writes nothing
+```
+
 ## Weekly backup (read-only, all teachers)
 
 ```

@@ -56,6 +56,15 @@ function ctxFor(uid, email) {
 }
 const anon = () => testEnv.unauthenticatedContext().firestore();
 
+// Seed with rules off.
+const seed = (path, data) =>
+  testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), ...path.split("/")), data));
+const enrolled = (uid, sectionId = "secA", extra = {}) =>
+  ({ studentUID: uid, sectionId, ownerEmail: TEACHER_A, studentName: "Juan", status: "approved", ...extra });
+// Philippine calendar date (the due-date format the teacher's date input writes).
+const phDate = (daysFromNow) =>
+  new Date(Date.now() + 8 * 3600e3 + daysFromNow * 86400e3).toISOString().slice(0, 10);
+
 beforeAll(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: "demo-lms-rules",
@@ -89,7 +98,11 @@ beforeEach(async () => {
       studentUID: "student1",
       status: "pending",
       link: "https://youtu.be/x",
+      assignmentId: "a1",
     });
+    // student9 is an approved member of secA and of the legacy section.
+    await setDoc(doc(db, "enrollments", "secA_student9"), enrolled("student9"));
+    await setDoc(doc(db, "enrollments", "secLegacy_student9"), enrolled("student9", "secLegacy"));
     await setDoc(doc(db, "sections", "secA"), {
       ownerEmail: TEACHER_A,
       subjectId: "subjA",
@@ -201,6 +214,8 @@ describe("submissions: multi-teacher isolation + student self-scope", () => {
         studentUID: "student9",
         ownerEmail: TEACHER_A,
         status: "pending",
+        studentName: "Juan",
+        submittedAt: Date.now(),
       })
     );
     await assertFails(
@@ -215,7 +230,7 @@ describe("submissions: multi-teacher isolation + student self-scope", () => {
 });
 
 describe("submissions: create cannot carry grading state", () => {
-  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1" };
+  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", studentName: "Juan", submittedAt: Date.now() };
   it("denies create with status published", async () => {
     const db = ctxFor("student9", "s9@x.com");
     await assertFails(setDoc(doc(db, "submissions", "a1_student9"), { ...base, status: "published" }));
@@ -233,17 +248,18 @@ describe("submissions: create cannot carry grading state", () => {
   });
   it("allows a normal pending create (link, photos, quiz fields)", async () => {
     const db = ctxFor("student9", "s9@x.com");
+    await seed("quizAttempts/a1_student9", { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A });
     await assertSucceeds(
       setDoc(doc(db, "submissions", "a1_student9"), {
         ...base, status: "pending", assignmentId: "a1", link: "https://x.y", code: "", codeOutput: "",
-        photoPages: [], quizAnswers: {}, quizServed: [], quizLog: {}, submittedAt: 1,
+        photoPages: [], quizAnswers: {}, quizServed: [], quizLog: {}, submittedAt: Date.now(),
       })
     );
   });
 });
 
 describe("submissions: one doc per student per assignment (penalty-dodge guard)", () => {
-  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", status: "pending" };
+  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", status: "pending", studentName: "Juan", submittedAt: Date.now() };
   it("denies a random id or another student's id once the student already has the real doc", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "submissions", "a1_student9"), { ...base, status: "returned", returnCount: 1 });
@@ -265,25 +281,17 @@ describe("submissions: one doc per student per assignment (penalty-dodge guard)"
     // setDoc on an existing id is an update: it must be denied (it would drop returnCount).
     await assertFails(setDoc(doc(db, "submissions", "a1_student9"), base));
     // Editing in place still works and the count is untouched.
-    await assertSucceeds(updateDoc(doc(db, "submissions", "a1_student9"), { link: "https://x.y", status: "pending", submittedAt: 2 }));
+    await assertSucceeds(updateDoc(doc(db, "submissions", "a1_student9"), { link: "https://x.y", status: "pending", submittedAt: Date.now() }));
   });
 });
 
-// TEMPORARY stale-page transition (see the comment in firestore.rules): a page
-// loaded before #94 creates with addDoc (random id). That must work while no doc
-// exists at assignmentId_uid, and stop working the moment one does.
-describe("submissions: legacy random-id create (stale pages) only when no assignmentId_uid doc", () => {
-  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", status: "pending", link: "https://x.y", photoPages: [], submittedAt: 1 };
-  it("allows an old-style addDoc create when no doc exists at the deterministic id", async () => {
-    const db = ctxFor("student9", "s9@x.com");
-    await assertSucceeds(addDoc(collection(db, "submissions"), base));
-  });
-  it("denies a random-id create once the deterministic doc exists", async () => {
-    await testEnv.withSecurityRulesDisabled(async (ctx) => {
-      await setDoc(doc(ctx.firestore(), "submissions", "a1_student9"), base);
-    });
+describe("submissions: the id is always assignmentId_uid", () => {
+  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", status: "pending", studentName: "Juan", link: "https://x.y", photoPages: [], submittedAt: Date.now() };
+  it("denies a student-chosen id even when no submission exists yet", async () => {
     const db = ctxFor("student9", "s9@x.com");
     await assertFails(addDoc(collection(db, "submissions"), base));
+    await assertFails(setDoc(doc(db, "submissions", "a2_student9"), base));
+    await assertSucceeds(setDoc(doc(db, "submissions", "a1_student9"), base));
   });
   it("a random id does not bypass the uid check", async () => {
     const db = ctxFor("student9", "s9@x.com");
@@ -292,7 +300,7 @@ describe("submissions: legacy random-id create (stale pages) only when no assign
 });
 
 describe("submissions: create ownerEmail must be the assignment's real owner", () => {
-  const base = { studentUID: "student9", assignmentId: "a1", status: "pending", link: "https://x.y" };
+  const base = { studentUID: "student9", assignmentId: "a1", status: "pending", link: "https://x.y", studentName: "Juan", submittedAt: Date.now() };
   it("denies a fake teacher email on the submission", async () => {
     const db = ctxFor("student9", "s9@x.com");
     await assertFails(setDoc(doc(db, "submissions", "a1_student9"), { ...base, ownerEmail: TEACHER_B }));
@@ -314,7 +322,8 @@ describe("submissions: create ownerEmail must be the assignment's real owner", (
 });
 
 describe("submissions: create field list and size checks", () => {
-  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", status: "pending" };
+  beforeEach(() => seed("enrollments/secA_student1", enrolled("student1")));
+  const base = { studentUID: "student9", ownerEmail: TEACHER_A, assignmentId: "a1", status: "pending", studentName: "Juan", submittedAt: Date.now() };
   it("denies an extra field the client never writes", async () => {
     const db = ctxFor("student9", "s9@x.com");
     await assertFails(setDoc(doc(db, "submissions", "a1_student9"), { ...base, link: "x", isAdmin: true }));
@@ -322,8 +331,9 @@ describe("submissions: create field list and size checks", () => {
   });
   it("allows every field the file and quiz create paths write", async () => {
     const db = ctxFor("student9", "s9@x.com");
+    await seed("quizAttempts/a1_student9", { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A });
     await assertSucceeds(setDoc(doc(db, "submissions", "a1_student9"), {
-      ...base, studentName: "Juan", link: "", code: "c", codeOutput: "o", photoPages: ["data:image/webp;base64,AA"], submittedAt: 1,
+      ...base, studentName: "Juan", link: "", code: "c", codeOutput: "o", photoPages: ["data:image/webp;base64,AA"], submittedAt: Date.now(),
       quizAnswers: { q1: "a" }, quizServed: ["q1"], quizLog: { leftCount: 0 }, quizSubmittedAt: serverTimestamp(),
     }));
   });
@@ -341,31 +351,32 @@ describe("submissions: create field list and size checks", () => {
   });
   it("student update still enforces the same size checks", async () => {
     const db = ctxFor("student1", "s1@x.com");
-    await assertFails(updateDoc(doc(db, "submissions", "subA_stud1"), { link: "x".repeat(2000), status: "pending", submittedAt: 2 }));
-    await assertFails(updateDoc(doc(db, "submissions", "subA_stud1"), { photoPages: new Array(16).fill("p"), status: "pending", submittedAt: 2 }));
-    await assertSucceeds(updateDoc(doc(db, "submissions", "subA_stud1"), { link: "https://ok", status: "pending", submittedAt: 2 }));
+    await assertFails(updateDoc(doc(db, "submissions", "subA_stud1"), { link: "x".repeat(2000), status: "pending", submittedAt: Date.now() }));
+    await assertFails(updateDoc(doc(db, "submissions", "subA_stud1"), { photoPages: new Array(16).fill("p"), status: "pending", submittedAt: Date.now() }));
+    await assertSucceeds(updateDoc(doc(db, "submissions", "subA_stud1"), { link: "https://ok", status: "pending", submittedAt: Date.now() }));
   });
 });
 
 describe("submissions: student edits are field-limited and status-gated", () => {
+  beforeEach(() => seed("enrollments/secA_student1", enrolled("student1")));
   it("student can set a demoLink on create and edit (project submissions)", async () => {
     const db = ctxFor("student9", "s9@x.com");
     await assertSucceeds(setDoc(doc(db, "submissions", "a1_student9"), {
-      assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A, status: "pending",
-      link: "https://github.com/x/y", demoLink: "https://youtu.be/demo", submittedAt: 1,
+      assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A, status: "pending", studentName: "Juan",
+      link: "https://github.com/x/y", demoLink: "https://youtu.be/demo", submittedAt: Date.now(),
     }));
     const db1 = ctxFor("student1", "s1@x.com");
     await assertSucceeds(updateDoc(doc(db1, "submissions", "subA_stud1"), {
-      demoLink: "https://youtu.be/new", status: "pending", submittedAt: 2,
+      demoLink: "https://youtu.be/new", status: "pending", submittedAt: Date.now(),
     }));
   });
   it("demoLink must be a short string", async () => {
     const db1 = ctxFor("student1", "s1@x.com");
     await assertFails(updateDoc(doc(db1, "submissions", "subA_stud1"), {
-      demoLink: "x".repeat(2000), status: "pending", submittedAt: 2,
+      demoLink: "x".repeat(2000), status: "pending", submittedAt: Date.now(),
     }));
     await assertFails(updateDoc(doc(db1, "submissions", "subA_stud1"), {
-      demoLink: 5, status: "pending", submittedAt: 2,
+      demoLink: 5, status: "pending", submittedAt: Date.now(),
     }));
   });
   it("student can edit their own pending submission's link (re-queues it)", async () => {
@@ -374,6 +385,7 @@ describe("submissions: student edits are field-limited and status-gated", () => 
       updateDoc(doc(db, "submissions", "subA_stud1"), {
         link: "https://youtu.be/new",
         status: "pending",
+        submittedAt: Date.now(),
       })
     );
   });
@@ -402,7 +414,7 @@ describe("submissions: student edits are field-limited and status-gated", () => 
   async function seedSub(id, extra) {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "submissions", id), {
-        ownerEmail: TEACHER_A, studentUID: "student1", link: "https://youtu.be/x", ...extra,
+        ownerEmail: TEACHER_A, studentUID: "student1", link: "https://youtu.be/x", assignmentId: "a1", ...extra,
       });
     });
   }
@@ -411,7 +423,7 @@ describe("submissions: student edits are field-limited and status-gated", () => 
     const db = ctxFor("student1", "s1@x.com");
     await assertFails(updateDoc(doc(db, "submissions", "rc1"), { returnCount: 0, status: "pending" }));
     await assertFails(updateDoc(doc(db, "submissions", "rc1"), { link: "https://youtu.be/y", status: "pending", returnCount: 0 }));
-    await assertSucceeds(updateDoc(doc(db, "submissions", "rc1"), { link: "https://youtu.be/y", status: "pending" }));
+    await assertSucceeds(updateDoc(doc(db, "submissions", "rc1"), { link: "https://youtu.be/y", status: "pending", submittedAt: Date.now() }));
   });
   it("student CANNOT delete a returned submission", async () => {
     await seedSub("rc2", { status: "returned", returnCount: 1 });
@@ -441,7 +453,7 @@ describe("submissions: student edits are field-limited and status-gated", () => 
 
 describe("enrollments: self-enroll + limited self-edit", () => {
   const enr = (over = {}) => ({
-    studentUID: "student1", ownerEmail: TEACHER_A, sectionId: "secA", studentName: "Juan", seen: false, status: "pending", ...over,
+    studentUID: "student1", ownerEmail: TEACHER_A, sectionId: "secA", studentName: "Juan", studentEmail: "s1@x.com", seen: false, status: "pending", ...over,
   });
   it("student can self-enroll as pending (own uid, real section owner, id sectionId_uid)", async () => {
     const db = ctxFor("student1", "s1@x.com");
@@ -483,7 +495,7 @@ describe("enrollments: self-enroll + limited self-edit", () => {
     const db = ctxFor("student1", "s1@x.com");
     await assertSucceeds(setDoc(doc(db, "enrollments", "secA_student1"), enr({ status: "approved" })));
     // someone else's invite does not approve me
-    await assertFails(setDoc(doc(ctxFor("student2", "s2@x.com"), "enrollments", "secA_student2"), enr({ studentUID: "student2", status: "approved" })));
+    await assertFails(setDoc(doc(ctxFor("student2", "s2@x.com"), "enrollments", "secA_student2"), enr({ studentUID: "student2", studentEmail: "s2@x.com", status: "approved" })));
     // an invite to a different section does not approve this one
     await assertFails(setDoc(doc(db, "enrollments", "secLegacy_student1"), enr({ sectionId: "secLegacy", ownerEmail: SUPER_ADMIN, status: "approved" })));
   });
@@ -678,6 +690,10 @@ describe("quizKeys: answer key is owner-only", () => {
 });
 
 describe("quizAttempts: one server-timed start per student", () => {
+  beforeEach(async () => {
+    await seed("assignments/qz1", { ownerEmail: TEACHER_A, sectionId: "secA", allowedFileTypes: "quiz" });
+    await seed("enrollments/secA_student1", enrolled("student1"));
+  });
   const stud = () => ctxFor("student1", "s1@x.com");
   const attempt = () => ({ assignmentId: "qz1", studentUID: "student1", ownerEmail: TEACHER_A, startedAt: serverTimestamp() });
   it("student can check a not-yet-existing attempt of their own", async () => {
@@ -816,5 +832,233 @@ describe("clientErrors: error inbox (super admin reads only)", () => {
     for (const db of [stud(), ctxFor("ua", TEACHER_A), boss()]) {
       await assertFails(updateDoc(doc(db, "clientErrors", "e1"), { message: "changed" }));
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Access tightening: each block has the refused write and the normal action.
+// ---------------------------------------------------------------------------
+const s9 = () => ctxFor("student9", "s9@x.com");
+const work = (over = {}) => ({
+  assignmentId: "a1", studentUID: "student9", studentName: "Juan", ownerEmail: TEACHER_A,
+  link: "https://x.y", code: "", codeOutput: "", photoPages: [], status: "pending",
+  submittedAt: Date.now(), ...over,
+});
+const sub9 = () => doc(s9(), "submissions", "a1_student9");
+const edit = (over = {}) => ({ link: "https://new.y", status: "pending", submittedAt: Date.now(), ...over });
+const asg = (over = {}) => seed("assignments/a1", { ownerEmail: TEACHER_A, sectionId: "secA", title: "A1", ...over });
+
+describe("work needs an approved place in the class", () => {
+  const stranger = () => ctxFor("student5", "s5@x.com");
+  const mine = () => work({ studentUID: "student5" });
+  const ref = () => doc(stranger(), "submissions", "a1_student5");
+  it("refuses no enrollment, pending enrollment and another class", async () => {
+    await assertFails(setDoc(ref(), mine()));
+    await seed("enrollments/secA_student5", enrolled("student5", "secA", { status: "pending" }));
+    await assertFails(setDoc(ref(), mine()));
+    await seed("enrollments/secB_student5", enrolled("student5", "secB"));
+    await assertFails(setDoc(ref(), { ...mine(), enrollmentId: "secB_student5" }));
+  });
+  it("refuses pointing at someone else's enrollment", async () => {
+    await assertFails(setDoc(ref(), { ...mine(), enrollmentId: "secA_student9" }));
+  });
+  it("accepts an approved enrollment, including one with no status field", async () => {
+    const { status, ...old } = enrolled("student5");
+    await seed("enrollments/secA_student5", old);
+    await assertSucceeds(setDoc(ref(), mine()));
+  });
+  it("accepts an old random-id enrollment named by the page, for create and edit", async () => {
+    await seed("enrollments/oldRandom5", enrolled("student5"));
+    await assertFails(setDoc(ref(), mine()));
+    await assertSucceeds(setDoc(ref(), { ...mine(), enrollmentId: "oldRandom5" }));
+    await assertSucceeds(updateDoc(ref(), edit({ enrollmentId: "oldRandom5" })));
+  });
+  it("a removed student cannot edit their old work", async () => {
+    await assertSucceeds(setDoc(sub9(), work()));
+    await testEnv.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), "enrollments", "secA_student9")));
+    await assertFails(updateDoc(sub9(), edit()));
+  });
+});
+
+describe("work closes after the due date (end of day, Philippine time)", () => {
+  it("open on the due date, later, or with no due date", async () => {
+    for (const dueDate of [phDate(0), phDate(1), phDate(200), ""]) {
+      await testEnv.withSecurityRulesDisabled((ctx) => deleteDoc(doc(ctx.firestore(), "submissions", "a1_student9")));
+      await asg({ dueDate });
+      await assertSucceeds(setDoc(sub9(), work()));
+      await assertSucceeds(updateDoc(sub9(), edit()));
+    }
+  });
+  it("reads months and days with a leading zero", async () => {
+    await asg({ dueDate: "2099-08-09" });
+    await assertSucceeds(setDoc(sub9(), work()));
+    await asg({ dueDate: "2020-09-08" });
+    await assertFails(updateDoc(sub9(), edit()));
+  });
+  it("refuses new work and edits (pending or returned) after the deadline", async () => {
+    await asg({ dueDate: phDate(-2) });
+    await assertFails(setDoc(sub9(), work()));
+    for (const status of ["pending", "returned"]) {
+      await seed("submissions/a1_student9", work({ status }));
+      await assertFails(updateDoc(sub9(), edit()));
+    }
+  });
+  it("returned work reopens when the teacher moves the due date", async () => {
+    await asg({ dueDate: phDate(3) });
+    await seed("submissions/a1_student9", work({ status: "returned", returnCount: 1, finalGrade: { score: 5 } }));
+    await assertSucceeds(updateDoc(sub9(), edit()));
+  });
+  it("asking for a redo is still possible after the deadline", async () => {
+    await asg({ dueDate: phDate(-30) });
+    await seed("submissions/a1_student9", work({ status: "published", finalGrade: { score: 5 } }));
+    await assertSucceeds(updateDoc(sub9(), { resubmitRequested: true }));
+    await assertSucceeds(updateDoc(sub9(), { resubmitRequested: false }));
+    await assertFails(updateDoc(sub9(), { resubmitRequested: "x".repeat(10) }));
+  });
+  it("teacher and super admin can still grade and return after the deadline", async () => {
+    await asg({ dueDate: phDate(-30) });
+    await seed("submissions/a1_student9", work());
+    await assertSucceeds(updateDoc(doc(ctxFor("ua", TEACHER_A), "submissions", "a1_student9"), { status: "returned", returnCount: 1 }));
+    await assertSucceeds(updateDoc(doc(ctxFor("adm", SUPER_ADMIN), "submissions", "a1_student9"), { status: "published" }));
+  });
+});
+
+describe("submittedAt is the time of the write", () => {
+  it("refuses a missing, backdated, future or non-number time", async () => {
+    const { submittedAt, ...none } = work();
+    await assertFails(setDoc(sub9(), none));
+    for (const t of [1, Date.now() - 3600e3, Date.now() + 3600e3, "today"]) {
+      await assertFails(setDoc(sub9(), work({ submittedAt: t })));
+    }
+  });
+  it("tolerates a slow upload and a slightly fast clock", async () => {
+    await assertSucceeds(setDoc(sub9(), work({ submittedAt: Date.now() - 20 * 60e3 })));
+    await assertSucceeds(updateDoc(sub9(), edit({ submittedAt: Date.now() + 5 * 60e3 })));
+  });
+  it("an edit must restamp it", async () => {
+    await seed("submissions/a1_student9", work({ submittedAt: 1 }));
+    await assertFails(updateDoc(sub9(), { link: "https://new.y", status: "pending" }));
+    await assertFails(updateDoc(sub9(), edit({ submittedAt: 2 })));
+    await assertSucceeds(updateDoc(sub9(), edit()));
+  });
+});
+
+describe("a teacher stays inside their own classes", () => {
+  const a = () => ctxFor("ua", TEACHER_A);
+  const b = () => ctxFor("ub", TEACHER_B);
+  it("assignments are created only in an owned section", async () => {
+    await assertFails(addDoc(collection(b(), "assignments"), { ownerEmail: TEACHER_B, sectionId: "secA" }));
+    await assertFails(addDoc(collection(b(), "assignments"), { ownerEmail: TEACHER_B, sectionId: "secLegacy" }));
+    await assertFails(addDoc(collection(b(), "assignments"), { ownerEmail: TEACHER_B, sectionId: "missing" }));
+    await assertSucceeds(addDoc(collection(a(), "assignments"), { ownerEmail: TEACHER_A, sectionId: "secA" }));
+  });
+  it("an assignment cannot be moved into another teacher's section", async () => {
+    await assertFails(updateDoc(doc(b(), "assignments", "a2"), { sectionId: "secA" }));
+    await assertSucceeds(updateDoc(doc(b(), "assignments", "a2"), { title: "New", sectionId: "secB" }));
+  });
+  it("super admin can create for any teacher and in legacy sections", async () => {
+    const boss = ctxFor("adm", SUPER_ADMIN);
+    await assertSucceeds(addDoc(collection(boss, "assignments"), { ownerEmail: TEACHER_A, sectionId: "secA" }));
+    await assertSucceeds(addDoc(collection(boss, "assignments"), { ownerEmail: SUPER_ADMIN, sectionId: "secLegacy" }));
+  });
+  it("a join code belonging to someone else cannot be taken over", async () => {
+    await seed("joinCodes/ABC123", { sectionId: "secA", ownerEmail: TEACHER_A });
+    await assertFails(setDoc(doc(b(), "joinCodes", "ABC123"), { sectionId: "secB", ownerEmail: TEACHER_B }));
+    await assertSucceeds(setDoc(doc(a(), "joinCodes", "ABC123"), { sectionId: "secA", ownerEmail: TEACHER_A }));
+    await assertSucceeds(setDoc(doc(ctxFor("adm", SUPER_ADMIN), "joinCodes", "ABC123"), { sectionId: "secA", ownerEmail: TEACHER_A }));
+  });
+});
+
+describe("quiz: started first, handed in once", () => {
+  const attemptRef = () => doc(s9(), "quizAttempts", "a1_student9");
+  const attempt = (over = {}) => ({ assignmentId: "a1", studentUID: "student9", studentName: "Juan", ownerEmail: TEACHER_A, startedAt: serverTimestamp(), ...over });
+  const quizWork = (over = {}) => work({ link: "", quizAnswers: { q1: "a" }, quizServed: ["q1"], quizLog: { leftCount: 0 }, quizSubmittedAt: serverTimestamp(), ...over });
+  const quizAsg = (over = {}) => asg({ allowedFileTypes: "quiz", ...over });
+
+  it("start needs a real assignment, its real owner, membership and an open deadline", async () => {
+    await quizAsg();
+    await assertFails(setDoc(doc(s9(), "quizAttempts", "ghost_student9"), attempt({ assignmentId: "ghost" })));
+    await assertFails(setDoc(attemptRef(), attempt({ ownerEmail: TEACHER_B })));
+    await assertFails(setDoc(doc(ctxFor("student5", "s5@x.com"), "quizAttempts", "a1_student5"), attempt({ studentUID: "student5" })));
+    await quizAsg({ dueDate: phDate(-2) });
+    await assertFails(setDoc(attemptRef(), attempt()));
+    await quizAsg({ dueDate: phDate(0) });
+    await assertSucceeds(setDoc(attemptRef(), attempt()));
+  });
+  it("start works with an old random-id enrollment", async () => {
+    await quizAsg();
+    await seed("enrollments/oldRandom5", enrolled("student5"));
+    await assertSucceeds(setDoc(doc(ctxFor("student5", "s5@x.com"), "quizAttempts", "a1_student5"),
+      attempt({ studentUID: "student5", enrollmentId: "oldRandom5" })));
+  });
+  it("legacy quiz with no ownerEmail starts under the super admin", async () => {
+    await seed("assignments/aLegacy", { sectionId: "secLegacy", allowedFileTypes: "quiz" });
+    await assertSucceeds(setDoc(doc(s9(), "quizAttempts", "aLegacy_student9"), attempt({ assignmentId: "aLegacy", ownerEmail: SUPER_ADMIN })));
+  });
+  it("answers need a started attempt, with or without the answer field", async () => {
+    await quizAsg();
+    await assertFails(setDoc(sub9(), quizWork()));
+    await assertFails(setDoc(sub9(), work()));
+    await assertSucceeds(setDoc(attemptRef(), attempt()));
+    await assertSucceeds(setDoc(sub9(), quizWork()));
+  });
+  it("a quiz started before the deadline can still be handed in after it", async () => {
+    await quizAsg({ dueDate: phDate(-2) });
+    await seed("quizAttempts/a1_student9", { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A });
+    await assertSucceeds(setDoc(sub9(), quizWork({ quizAnswers: {} })));
+  });
+  it("refuses a chosen quizSubmittedAt and a quizLog that is not a map", async () => {
+    await quizAsg();
+    await seed("quizAttempts/a1_student9", { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A });
+    await assertFails(setDoc(sub9(), quizWork({ quizSubmittedAt: new Date(2020, 0, 1) })));
+    await assertFails(setDoc(sub9(), quizWork({ quizLog: "none" })));
+    await assertFails(setDoc(sub9(), quizWork({ quizLog: [1] })));
+  });
+  it("the student cannot delete a handed-in quiz; the teacher can allow a retake", async () => {
+    await quizAsg();
+    await seed("quizAttempts/a1_student9", { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A });
+    await seed("submissions/a1_student9", quizWork({ quizSubmittedAt: new Date() }));
+    await assertFails(deleteDoc(sub9()));
+    const a = ctxFor("ua", TEACHER_A);
+    await assertSucceeds(deleteDoc(doc(a, "submissions", "a1_student9")));
+    await assertSucceeds(deleteDoc(doc(a, "quizAttempts", "a1_student9")));
+    await assertSucceeds(setDoc(attemptRef(), attempt()));
+    await assertSucceeds(setDoc(sub9(), quizWork()));
+  });
+});
+
+describe("graded work stays", () => {
+  it("the student cannot delete a submission that has a grade", async () => {
+    await seed("submissions/a1_student9", work({ finalGrade: { score: 5 } }));
+    await assertFails(deleteDoc(sub9()));
+    await assertSucceeds(deleteDoc(doc(ctxFor("ua", TEACHER_A), "submissions", "a1_student9")));
+  });
+  it("an old random-id submission with no grade can still be removed or edited", async () => {
+    await seed("submissions/oldRandomSub", work());
+    await assertSucceeds(updateDoc(doc(s9(), "submissions", "oldRandomSub"), edit()));
+    await assertSucceeds(deleteDoc(doc(s9(), "submissions", "oldRandomSub")));
+  });
+});
+
+describe("names and emails a student writes", () => {
+  const bad = [5, { a: 1 }, ["x"], "n".repeat(200)];
+  it("submission studentName is short text", async () => {
+    for (const studentName of bad) await assertFails(setDoc(sub9(), work({ studentName })));
+    await assertSucceeds(setDoc(sub9(), work({ studentName: "n".repeat(199) })));
+  });
+  it("quiz attempt studentName is short text", async () => {
+    for (const studentName of bad) {
+      await assertFails(setDoc(doc(s9(), "quizAttempts", "a1_student9"),
+        { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A, studentName, startedAt: serverTimestamp() }));
+    }
+  });
+  it("enrollment name is short text and the email is the sign-in email", async () => {
+    const db = ctxFor("student5", "s5@x.com");
+    const ref = doc(db, "enrollments", "secA_student5");
+    const join = (over) => ({ studentUID: "student5", sectionId: "secA", ownerEmail: TEACHER_A, studentName: "Ana", studentEmail: "s5@x.com", status: "pending", ...over });
+    for (const studentName of bad) await assertFails(setDoc(ref, join({ studentName })));
+    await assertFails(setDoc(ref, join({ studentEmail: "other@x.com" })));
+    await assertFails(setDoc(ref, join({ studentEmail: 5 })));
+    await assertSucceeds(setDoc(ref, join({ studentEmail: "S5@X.com" })));
   });
 });

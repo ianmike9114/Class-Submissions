@@ -425,3 +425,25 @@ describe("backup (read-only, all teachers)", () => {
     expect(r.stderr).toMatch(/Backup failed/);
   });
 });
+
+describe("precheck-rules: read-only report of data the access rules would treat differently", () => {
+  it("counts each kind and names no student", async () => {
+    const { checkRules } = await import("../../tools/lms-agent/precheck-rules.mjs");
+    await db.collection("enrollments").doc("oldRandom").set({ studentUID: "stu2", sectionId: "sec1", ownerEmail: OWNER, studentName: "Stu Two" });
+    await db.collection("enrollments").doc("sec1_stu1").set({ studentUID: "stu1", sectionId: "sec1", ownerEmail: OWNER });
+    await db.collection("assignments").doc("odd").set({ sectionId: "secX", ownerEmail: OWNER, dueDate: "Jan 5" });
+    await db.collection("assignments").doc("loose").set({ ownerEmail: OWNER });
+    await db.collection("joinCodes").doc("CODE1").set({ sectionId: "sec1", ownerEmail: OTHER });
+    await sub("as1_stu1");
+    await sub("randomSub");
+    await sub("noAsg", { assignmentId: null, studentUID: "stu3" });
+    await sub("as1_stu9", { studentUID: "stu9" });
+    const r = await checkRules(db);
+    expect(Object.fromEntries(Object.entries(r).map(([k, v]) => [k, v.length]))).toEqual({
+      randomIdEnrollments: 2, randomIdSubmissions: 1, doubleSubmissions: 1, submissionsWithoutAssignment: 1,
+      openWorkWithoutEnrollment: 1, unreadableDueDates: 1, assignmentsWithoutSection: 1,
+      assignmentsInAnotherOwnersSection: 1, joinCodesOfAnotherOwner: 1,
+    });
+    expect(JSON.stringify(r)).not.toContain("Stu ");
+  });
+});
