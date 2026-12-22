@@ -61,6 +61,29 @@ service cloud.firestore {
         .data.get('ownerEmail', "galutira.ianjoseph.f@gmail.com");
     }
 
+    // As sectionOwner(), but sees a section written in the same batch.
+    function sectionOwnerAfter(sectionId) {
+      return getAfter(/databases/$(database)/documents/sections/$(sectionId))
+        .data.get('ownerEmail', "galutira.ianjoseph.f@gmail.com");
+    }
+
+    function assignmentOwnerAfter(assignmentId) {
+      return getAfter(/databases/$(database)/documents/assignments/$(assignmentId))
+        .data.get('ownerEmail', "galutira.ianjoseph.f@gmail.com");
+    }
+
+    // Class lists and join codes live in classPrivate (and names on the
+    // joinCodes pointer), quiz questions in quizItems. These fields may stay on
+    // a record that has not been moved yet, or be removed, but never be added
+    // or changed.
+    function keepsOrDrops(before, after, field) {
+      return !(field in after) || (field in before && after[field] == before[field]);
+    }
+
+    function quizOf(data) {
+      return data.get('quiz', {}) is map ? data.get('quiz', {}) : {};
+    }
+
     function assignmentData(assignmentId) {
       return get(/databases/$(database)/documents/assignments/$(assignmentId)).data;
     }
@@ -152,9 +175,39 @@ service cloud.firestore {
       // migration) - do not deploy this before that runs.
       allow get: if isSignedIn();
       allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerEmail == request.auth.token.email);
-      allow create: if isSuperAdmin()
-                    || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email);
-      allow update, delete: if canActAsOwner(resource.data);
+      allow create: if (isSuperAdmin()
+                        || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email))
+                    && !request.resource.data.keys().hasAny(['roster', 'joinCode']);
+      allow update: if canActAsOwner(resource.data)
+                    && keepsOrDrops(resource.data, request.resource.data, 'roster')
+                    && keepsOrDrops(resource.data, request.resource.data, 'joinCode');
+      allow delete: if canActAsOwner(resource.data);
+    }
+
+    // ---------- classPrivate (a section's class list and join code) ----------
+    // Doc id = the section id. Owner and super admin only. Direct ownerEmail
+    // comparison on list - see the submissions read rule.
+    match /classPrivate/{sectionId} {
+      // A section not moved yet has no record: its owner may still ask.
+      allow get: if isSignedIn()
+                 && (isSuperAdmin()
+                     || (isGrantedTeacher()
+                         && (resource == null
+                             ? sectionOwner(sectionId) == request.auth.token.email
+                             : resource.data.ownerEmail == request.auth.token.email)));
+      allow list: if isSignedIn()
+                  && (isSuperAdmin()
+                      || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email));
+      allow create: if (isSuperAdmin()
+                        || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email))
+                    && request.resource.data.ownerEmail == sectionOwnerAfter(sectionId);
+      allow update: if (isSuperAdmin()
+                        || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email
+                            && request.resource.data.ownerEmail == request.auth.token.email))
+                    && request.resource.data.ownerEmail == sectionOwnerAfter(sectionId);
+      allow delete: if resource == null
+                    ? (isSuperAdmin() || isGrantedTeacher())
+                    : canActAsOwner(resource.data);
     }
 
     // ---------- assignments ----------
@@ -163,32 +216,63 @@ service cloud.firestore {
       // enrollments), not by ownerEmail.
       allow read: if isSignedIn();
       // A teacher adds work only to a section they own.
-      allow create: if isSuperAdmin()
-                    || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email
-                        && sectionOwner(request.resource.data.sectionId) == request.auth.token.email);
+      allow create: if (isSuperAdmin()
+                        || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email
+                            && sectionOwner(request.resource.data.sectionId) == request.auth.token.email))
+                    && !('questions' in quizOf(request.resource.data));
       allow update: if canActAsOwner(resource.data)
+                    && keepsOrDrops(quizOf(resource.data), quizOf(request.resource.data), 'questions')
                     && (isSuperAdmin()
                         || request.resource.data.get('sectionId', '') == resource.data.get('sectionId', '')
                         || sectionOwner(request.resource.data.sectionId) == request.auth.token.email);
       allow delete: if canActAsOwner(resource.data);
     }
 
+    // ---------- quizItems (the questions of a Quiz assignment) ----------
+    // Doc id = the assignment id. A student reads them only after starting
+    // the quiz (their quizAttempts doc exists).
+    match /quizItems/{assignmentId} {
+      allow get: if isSignedIn()
+                 && (isSuperAdmin()
+                     || exists(/databases/$(database)/documents/quizAttempts/$(assignmentId + '_' + request.auth.uid))
+                     || (isGrantedTeacher()
+                         && (resource == null
+                             ? assignmentOwnerAfter(assignmentId) == request.auth.token.email
+                             : resource.data.ownerEmail == request.auth.token.email)));
+      allow list: if isSignedIn()
+                  && (isSuperAdmin()
+                      || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email));
+      allow create: if (isSuperAdmin()
+                        || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email))
+                    && request.resource.data.ownerEmail == assignmentOwnerAfter(assignmentId);
+      allow update: if (isSuperAdmin()
+                        || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email
+                            && request.resource.data.ownerEmail == request.auth.token.email))
+                    && request.resource.data.ownerEmail == assignmentOwnerAfter(assignmentId);
+      // Deleting an assignment deletes this too, whether or not it exists.
+      allow delete: if resource == null
+                    ? (isSuperAdmin() || isGrantedTeacher())
+                    : canActAsOwner(resource.data);
+    }
+
     // ---------- joinCodes (code -> section pointer) ----------
-    // Lets a student resolve a join code they already hold WITHOUT listing the
-    // sections collection (which would expose every teacher's codes + roster
-    // names deployment-wide). Doc id IS the join code; the student does a
-    // single get(joinCodes/{code}) then get(sections/{sectionId}). See the
-    // sections read split below and js/student.js's join-form handler.
+    // Lets a student resolve a join code they already hold. Doc id IS the join
+    // code; the student does a single get(joinCodes/{code}) then
+    // get(sections/{sectionId}). `names` feeds the "Which name is yours?"
+    // picker. A code only ever points to a section its writer owns. See
+    // js/student.js's join-form handler.
     match /joinCodes/{code} {
       // Resolve one code you already have. No `list` for students, so the full
       // set of codes/sections stays non-enumerable - the whole point of #5.
       allow get: if isSignedIn();
       allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerEmail == request.auth.token.email);
       allow create: if isSuperAdmin()
-                    || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email);
+                    || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email
+                        && sectionOwnerAfter(request.resource.data.sectionId) == request.auth.token.email);
       allow update: if isSuperAdmin()
                     || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email
-                        && request.resource.data.ownerEmail == request.auth.token.email);
+                        && request.resource.data.ownerEmail == request.auth.token.email
+                        && sectionOwnerAfter(request.resource.data.sectionId) == request.auth.token.email);
       allow delete: if canActAsOwner(resource.data);
     }
 

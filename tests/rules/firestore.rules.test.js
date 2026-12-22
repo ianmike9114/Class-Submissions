@@ -34,6 +34,8 @@ import {
   collection,
   addDoc,
   getDocs,
+  writeBatch,
+  deleteField,
   query,
   where,
   serverTimestamp,
@@ -1060,5 +1062,172 @@ describe("names and emails a student writes", () => {
     await assertFails(setDoc(ref, join({ studentEmail: "other@x.com" })));
     await assertFails(setDoc(ref, join({ studentEmail: 5 })));
     await assertSucceeds(setDoc(ref, join({ studentEmail: "S5@X.com" })));
+  });
+});
+
+describe("class lists and quiz questions are private", () => {
+  const teacherA = () => ctxFor("ua", TEACHER_A);
+  const teacherB = () => ctxFor("ub", TEACHER_B);
+  const member = () => ctxFor("student9", "s9@x.com");
+  const stranger = () => ctxFor("nobody", "nobody@x.com");
+  const admin = () => ctxFor("adm", SUPER_ADMIN);
+  const priv = { ownerEmail: TEACHER_A, joinCode: "AAAAAA", roster: [{ name: "PEDRO PENDUKO", gender: "Male" }] };
+  const items = { ownerEmail: TEACHER_A, questions: [{ id: "q1", type: "tf", prompt: "P" }] };
+  const quizMeta = { secondsPerItem: 60, drawCount: 0, questionCount: 1 };
+
+  beforeEach(async () => {
+    await seed("classPrivate/secA", priv);
+    await seed("classPrivate/secB", { ownerEmail: TEACHER_B, joinCode: "BBBBBB", roster: [] });
+    await seed("quizItems/a1", items);
+    await seed("joinCodes/AAAAAA", { sectionId: "secA", ownerEmail: TEACHER_A, names: ["PEDRO PENDUKO"] });
+    await seed("sections/secOld", { ownerEmail: TEACHER_A, subjectId: "subjA", sectionName: "Old", joinCode: "OLDOLD", roster: ["PEDRO PENDUKO"] });
+    await seed("assignments/qOld", { ownerEmail: TEACHER_A, sectionId: "secA", title: "Old quiz", allowedFileTypes: "quiz", quiz: { secondsPerItem: 60, questions: items.questions } });
+    await seed("assignments/qNew", { ownerEmail: TEACHER_A, sectionId: "secA", title: "New quiz", allowedFileTypes: "quiz", quiz: quizMeta });
+  });
+
+  describe("classPrivate", () => {
+    it("is closed to signed out, strangers, class members and other teachers", async () => {
+      for (const db of [anon(), stranger(), member(), teacherB()]) {
+        await assertFails(getDoc(doc(db, "classPrivate", "secA")));
+        await assertFails(getDocs(collection(db, "classPrivate")));
+        await assertFails(getDocs(query(collection(db, "classPrivate"), where("ownerEmail", "==", TEACHER_A))));
+        await assertFails(setDoc(doc(db, "classPrivate", "secA"), priv));
+        await assertFails(updateDoc(doc(db, "classPrivate", "secA"), { roster: [] }));
+        await assertFails(deleteDoc(doc(db, "classPrivate", "secA")));
+      }
+    });
+    it("is open to the owner: get, list, write, delete", async () => {
+      const db = teacherA();
+      await assertSucceeds(getDoc(doc(db, "classPrivate", "secA")));
+      await assertSucceeds(getDocs(query(collection(db, "classPrivate"), where("ownerEmail", "==", TEACHER_A))));
+      await assertSucceeds(updateDoc(doc(db, "classPrivate", "secA"), { roster: [] }));
+      await assertSucceeds(deleteDoc(doc(db, "classPrivate", "secA")));
+    });
+    it("is open to the super admin", async () => {
+      await assertSucceeds(getDoc(doc(admin(), "classPrivate", "secA")));
+      await assertSucceeds(getDocs(collection(admin(), "classPrivate")));
+      await assertSucceeds(setDoc(doc(admin(), "classPrivate", "secA"), priv));
+    });
+    it("lets the owner ask for a record that does not exist yet", async () => {
+      await assertSucceeds(getDoc(doc(teacherA(), "classPrivate", "secOld")));
+      await assertFails(getDoc(doc(teacherB(), "classPrivate", "secOld")));
+      await assertFails(getDoc(doc(stranger(), "classPrivate", "secOld")));
+    });
+    it("must carry the section's real owner", async () => {
+      await assertFails(setDoc(doc(teacherB(), "classPrivate", "secOld"), { ...priv, ownerEmail: TEACHER_B }));
+      await assertFails(setDoc(doc(admin(), "classPrivate", "secOld"), { ...priv, ownerEmail: TEACHER_B }));
+      await assertFails(updateDoc(doc(teacherA(), "classPrivate", "secA"), { ownerEmail: TEACHER_B }));
+      await assertSucceeds(setDoc(doc(teacherA(), "classPrivate", "secOld"), priv));
+    });
+  });
+
+  describe("quizItems", () => {
+    it("is closed to signed out, strangers, members who have not started, and other teachers", async () => {
+      for (const db of [anon(), stranger(), member(), teacherB()]) {
+        await assertFails(getDoc(doc(db, "quizItems", "a1")));
+        await assertFails(getDocs(collection(db, "quizItems")));
+        await assertFails(setDoc(doc(db, "quizItems", "a1"), items));
+        await assertFails(updateDoc(doc(db, "quizItems", "a1"), { questions: [] }));
+        await assertFails(deleteDoc(doc(db, "quizItems", "a1")));
+      }
+    });
+    it("opens to a student once their attempt exists, read only", async () => {
+      await seed("quizAttempts/a1_student9", { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A });
+      await assertSucceeds(getDoc(doc(member(), "quizItems", "a1")));
+      await assertFails(setDoc(doc(member(), "quizItems", "a1"), items));
+      await assertFails(getDocs(collection(member(), "quizItems")));
+      await assertFails(getDoc(doc(stranger(), "quizItems", "a1")));
+      // A quiz that has not been moved yet: asking is allowed, so the page can fall back.
+      await seed("quizAttempts/qOld_student9", { assignmentId: "qOld", studentUID: "student9", ownerEmail: TEACHER_A });
+      await assertSucceeds(getDoc(doc(member(), "quizItems", "qOld")));
+    });
+    it("is open to the owner and the super admin", async () => {
+      await assertSucceeds(getDoc(doc(teacherA(), "quizItems", "a1")));
+      await assertSucceeds(getDoc(doc(teacherA(), "quizItems", "qOld")));
+      await assertSucceeds(setDoc(doc(teacherA(), "quizItems", "a1"), items));
+      await assertSucceeds(getDocs(query(collection(teacherA(), "quizItems"), where("ownerEmail", "==", TEACHER_A))));
+      await assertSucceeds(getDoc(doc(admin(), "quizItems", "a1")));
+      await assertSucceeds(deleteDoc(doc(teacherA(), "quizItems", "a1")));
+    });
+    it("can only be written by the owner of the assignment", async () => {
+      await assertFails(setDoc(doc(teacherB(), "quizItems", "qOld"), { ...items, ownerEmail: TEACHER_B }));
+      await assertFails(setDoc(doc(teacherA(), "quizItems", "a2"), items));
+      await assertFails(setDoc(doc(teacherA(), "quizItems", "nothing"), items));
+      await assertSucceeds(setDoc(doc(teacherA(), "quizItems", "qOld"), items));
+    });
+    it("is created and deleted together with its assignment", async () => {
+      const db = teacherA();
+      const make = writeBatch(db);
+      make.set(doc(db, "assignments", "qBatch"), { ownerEmail: TEACHER_A, sectionId: "secA", title: "B", quiz: quizMeta });
+      make.set(doc(db, "quizKeys", "qBatch"), { assignmentId: "qBatch", ownerEmail: TEACHER_A, answers: {} });
+      make.set(doc(db, "quizItems", "qBatch"), items);
+      await assertSucceeds(make.commit());
+      const drop = writeBatch(db);
+      drop.delete(doc(db, "assignments", "qBatch"));
+      drop.delete(doc(db, "quizItems", "qBatch"));
+      await assertSucceeds(drop.commit());
+      const plain = writeBatch(db); // an assignment that never had questions
+      plain.delete(doc(db, "assignments", "a1"));
+      plain.delete(doc(db, "quizItems", "none"));
+      await assertSucceeds(plain.commit());
+    });
+  });
+
+  describe("class lists and questions cannot go back onto the open records", () => {
+    it("refuses creating a section that carries a list or a code", async () => {
+      const base = { ownerEmail: TEACHER_A, subjectId: "subjA", sectionName: "N" };
+      for (const db of [teacherA(), admin()]) {
+        await assertFails(addDoc(collection(db, "sections"), { ...base, joinCode: "ZZZZZZ" }));
+        await assertFails(addDoc(collection(db, "sections"), { ...base, roster: [] }));
+      }
+      await assertSucceeds(addDoc(collection(teacherA(), "sections"), base));
+    });
+    it("refuses adding or changing them, moved or not", async () => {
+      for (const db of [teacherA(), admin()]) {
+        await assertFails(updateDoc(doc(db, "sections", "secA"), { roster: ["X"] }));
+        await assertFails(updateDoc(doc(db, "sections", "secA"), { joinCode: "ZZZZZZ" }));
+        await assertFails(updateDoc(doc(db, "sections", "secOld"), { roster: ["X"] }));
+        await assertFails(updateDoc(doc(db, "sections", "secOld"), { joinCode: "ZZZZZZ" }));
+        await assertFails(updateDoc(doc(db, "assignments", "qNew"), { "quiz.questions": items.questions }));
+        await assertFails(updateDoc(doc(db, "assignments", "qOld"), { "quiz.questions": [] }));
+        await assertFails(updateDoc(doc(db, "assignments", "a1"), { quiz: { questions: items.questions } }));
+      }
+      await assertFails(addDoc(collection(teacherA(), "assignments"), { ownerEmail: TEACHER_A, sectionId: "secA", quiz: { questions: [] } }));
+    });
+    it("keeps normal actions working on records not moved yet, and allows removal", async () => {
+      const db = teacherA();
+      await assertSucceeds(updateDoc(doc(db, "sections", "secOld"), { sectionName: "Renamed", assignmentsVersion: 2 }));
+      await assertSucceeds(updateDoc(doc(db, "assignments", "qOld"), { title: "Renamed", dueDate: "2099-01-01" }));
+      await assertSucceeds(updateDoc(doc(db, "assignments", "qOld"), { quiz: quizMeta }));
+      await assertSucceeds(updateDoc(doc(db, "sections", "secOld"), { roster: deleteField(), joinCode: deleteField() }));
+      await assertSucceeds(getDoc(doc(stranger(), "sections", "secOld")));
+    });
+    it("creates a section, its private record and its code in one batch", async () => {
+      for (const [db, code] of [[teacherA(), "CCCCCC"], [admin(), "DDDDDD"]]) {
+        const ref = doc(collection(db, "sections"));
+        const b = writeBatch(db);
+        b.set(ref, { ownerEmail: TEACHER_A, subjectId: "subjA", sectionName: "N" });
+        b.set(doc(db, "classPrivate", ref.id), { ownerEmail: TEACHER_A, joinCode: code, roster: [] });
+        b.set(doc(db, "joinCodes", code), { sectionId: ref.id, ownerEmail: TEACHER_A, names: [] });
+        await assertSucceeds(b.commit());
+      }
+    });
+  });
+
+  describe("join codes only point to the teacher's own section", () => {
+    it("refuses another teacher's section, on create and on update", async () => {
+      await assertFails(setDoc(doc(teacherB(), "joinCodes", "EEEEEE"), { sectionId: "secA", ownerEmail: TEACHER_B }));
+      await assertFails(setDoc(doc(teacherB(), "joinCodes", "EEEEEE"), { sectionId: "nothing", ownerEmail: TEACHER_B }));
+      await seed("joinCodes/BBBBBB", { sectionId: "secB", ownerEmail: TEACHER_B });
+      await assertFails(updateDoc(doc(teacherB(), "joinCodes", "BBBBBB"), { sectionId: "secA" }));
+      await assertSucceeds(updateDoc(doc(teacherB(), "joinCodes", "BBBBBB"), { names: ["X"] }));
+    });
+    it("can be read by code, but listed by its owner only", async () => {
+      await assertSucceeds(getDoc(doc(stranger(), "joinCodes", "AAAAAA")));
+      await assertFails(getDoc(doc(anon(), "joinCodes", "AAAAAA")));
+      await assertFails(getDocs(collection(stranger(), "joinCodes")));
+      await assertFails(updateDoc(doc(member(), "joinCodes", "AAAAAA"), { names: [] }));
+      await assertSucceeds(updateDoc(doc(teacherA(), "joinCodes", "AAAAAA"), { names: [] }));
+    });
   });
 });
