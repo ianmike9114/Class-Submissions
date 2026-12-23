@@ -349,7 +349,10 @@ test("records not moved yet keep working, and the move changes nothing anyone se
     seen.enrolled = await t.locator("#enrolled-list").innerText();
     for (const [key, id] of [["reviewDone", "jQuizDone"], ["reviewOpen", "jQuizOld"]]) {
       await openSection(t, "Journey Subject", "Journey Section");
+      // Empty it first, or the wait below can match the previous quiz's results.
+      await t.evaluate(() => { document.getElementById("submissions-list").innerHTML = ""; });
       await t.locator(`#assignments-list [data-open="${id}"]`).click();
+      await expect(t.locator("#submissions-list")).toBeVisible();
       await expect(t.locator("#submissions-list")).toContainText("Auto-score");
       await t.evaluate(() => document.querySelectorAll("#submissions-list details").forEach((d) => { d.open = true; }));
       seen[key] = await t.locator("#submissions-list").innerText();
