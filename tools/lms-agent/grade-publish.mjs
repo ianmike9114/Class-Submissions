@@ -47,7 +47,7 @@ export async function publishGrades({ assignment, gradesFile, minConfidence = 0.
   const note = (g, cap) => {
     caps.set(g.submissionId, cap);
     const why = look(g, cap);
-    if (why.length) summary.secondLook.push({ submissionId: g.submissionId, why: why.join("; "), recount: g.recount !== undefined ? "recorded" : g.action === "skip" ? "not needed" : "MISSING" });
+    if (why.length) summary.secondLook.push({ submissionId: g.submissionId, why: why.join("; "), recount: g.recount !== undefined ? "recorded" : g.action === "skip" && !hasCleared(g) ? "not needed" : "MISSING" });
     const override = overrideOf(g, { cap, key });
     if (override) summary.overrides.push({ submissionId: g.submissionId, ...override });
   };

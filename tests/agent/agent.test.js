@@ -408,7 +408,15 @@ describe("grade-publish + undo", () => {
     expect((await run(gradesFile)).published.map((x) => x.submissionId)).toEqual(["f1"]);
   });
 
-  it("a skip never needs a recount", async () => {
+  it("says MISSING, not 'not needed', when a flagged skip has numbers but no recount", async () => {
+    await sub("f1");
+    const { gradesFile } = await folder([g("f1", { action: "skip", reason: "ask", recount: undefined })], { flags: [{ type: "student-submitted-twice", submissionIds: ["f1"] }] });
+    const dry = await run(gradesFile, { dryRun: true });
+    expect(dry.errors[0].reason).toMatch(/record recount too/);
+    expect(dry.secondLook[0].recount).toBe("MISSING");
+  });
+
+  it("a skip without numbers never needs a recount", async () => {
     await sub("s1");
     const { gradesFile } = await folder([{ submissionId: "s1", action: "skip", reason: "blank" }], { flags: [{ type: "student-submitted-twice", submissionIds: ["s1"] }] });
     expect((await run(gradesFile, { dryRun: true })).secondLook[0].recount).toBe("not needed");
