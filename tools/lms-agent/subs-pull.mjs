@@ -2,6 +2,7 @@
 // Never reads the whole submissions collection (docs carry base64 photos).
 import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { answerKeyPath, loadKey } from "./answer-key.mjs";
 import { db, assertOwned, OWNER_EMAIL, parseArgs, isMain } from "./admin.mjs";
 import { maxAfterReturns } from "./cap.mjs";
 import { FLAG_TEXT, findFlags, photoHash } from "./copy-check.mjs";
@@ -64,13 +65,15 @@ export async function pullSubs({ assignment, out, fetchImpl = fetch, compareGrad
   const a = assertOwned(aSnap.data(), `assignment ${assignment}`);
   if (a.type === "material") throw new Error("That is a material, not a gradable assignment.");
   if (a.allowedFileTypes === "quiz") throw new Error("Quizzes are auto-graded by the site; nothing to pull.");
+  const key = loadKey(assignment);
+  const answerKey = key ? { path: answerKeyPath(assignment), parts: key.parts.map(({ part, total }) => ({ part, total })) } : null;
   mkdirSync(out, { recursive: true });
   const items = new Map(earlierPulls(out, assignment).map((i) => [i.submissionId, i]));
   rmSync(join(out, "preview.json"), { force: true }); // a new pull needs a new dry run
   writeFileSync(join(out, "assignment.json"), JSON.stringify({
     id: assignment, title: a.title, instructions: a.instructions || "", instructionsLink: a.instructionsLink || "",
     rubricReferenceLink: a.rubricReferenceLink || "", totalPoints: a.totalPoints ?? null, component: a.component || null,
-    allowedFileTypes: a.allowedFileTypes || null, sectionId: a.sectionId,
+    allowedFileTypes: a.allowedFileTypes || null, sectionId: a.sectionId, answerKey,
   }, null, 2));
 
   const snap = await db.collection("submissions")
@@ -132,9 +135,10 @@ export async function pullSubs({ assignment, out, fetchImpl = fetch, compareGrad
   }
   writeFileSync(join(out, "flags.json"), JSON.stringify({
     assignmentId: assignment, documentsRead, comparedGraded: compareGraded,
-    photos: Object.fromEntries(metas.map((m) => [m.submissionId, m.photos.length])), flags,
+    photos: Object.fromEntries(metas.map((m) => [m.submissionId, m.photos.length])),
+    versions: Object.fromEntries(metas.map((m) => [m.submissionId, { submittedAt: m.submittedAt, returnCount: m.returnCount }])), flags,
   }, null, 2));
-  return { count: results.length, results, flags, documentsRead };
+  return { count: results.length, results, flags, documentsRead, answerKey };
 }
 
 if (isMain(import.meta.url)) {
@@ -144,6 +148,7 @@ if (isMain(import.meta.url)) {
     console.log(`Pulled ${r.count} pending submission(s) to ${a.out}`);
     console.table(r.results);
     console.log(`Firestore documents read: ${r.documentsRead}`);
+    console.log(r.answerKey ? `Answer key: ${r.answerKey.path}` : "Answer key: none saved for this assignment.");
     for (const f of r.flags) console.log(`Ask the teacher: ${FLAG_TEXT[f.type]} ${f.submissionIds.map((id, i) => `${f.studentNames[i]} (${id})`).join(", ")}`);
   } catch (e) { console.error(e.message); process.exit(1); }
 }
