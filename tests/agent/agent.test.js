@@ -303,7 +303,7 @@ describe("backup (read-only, all teachers)", () => {
   let backup;
   beforeAll(async () => { backup = await import("../../tools/lms-agent/backup.mjs"); });
 
-  const COLS = ["teachers", "subjects", "sections", "assignments", "enrollments", "quizKeys", "masterLists", "settings", "submissions"];
+  const COLS = ["teachers", "subjects", "sections", "assignments", "enrollments", "quizKeys", "classPrivate", "quizItems", "masterLists", "settings", "submissions"];
   const now = new Date(2026, 11, 20, 20, 0);
   const seed = async () => {
     for (const [id, email] of [["subj1", OWNER], ["subjX", OTHER]]) {

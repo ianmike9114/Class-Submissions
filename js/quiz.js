@@ -8,7 +8,7 @@
 //       mc answer = index into choices (0-3)
 //       tf answer = true|false
 //       id answer = [accepted strings]
-//   question (stored on the assignment doc, world-readable - NO answer):
+//   question (stored in quizItems/{assignmentId} - NO answer):
 //     { id, type, prompt, choices? }
 //   key (stored in quizKeys/{assignmentId}, owner-only):
 //     { [id]: answer }

@@ -3388,9 +3388,9 @@ async function loadAssignments() {
 // ---------- Quiz builder (Quiz assignments) ----------
 // Teacher types a topic, Gemini drafts 5-20 items (js/gemini.js
 // generateQuiz), and the teacher reviews/edits every item before saving.
-// The questions go on the assignment doc; the answer key goes to
-// quizKeys/{assignmentId} (owner-only - assignment docs are readable by any
-// signed-in user). Pure helpers live in js/quiz.js.
+// The questions go to quizItems/{assignmentId} and the answer key to
+// quizKeys/{assignmentId}; the assignment keeps only the quiz settings and
+// item count. Pure helpers live in js/quiz.js.
 const quizBuilders = new Map(); // host element id -> builder
 
 // locked: students have already started this quiz (edit view) - their saved

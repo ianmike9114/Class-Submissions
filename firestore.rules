@@ -168,11 +168,9 @@ service cloud.firestore {
     match /sections/{sectionId} {
       // Single-doc get stays open (a student resolves their own section by id,
       // after a joinCodes/{code} pointer lookup gives them that id - see
-      // js/student.js join flow). But list is owner-only, so a student can no
-      // longer enumerate every teacher's sections to harvest join codes and
-      // roster names deployment-wide. Same get-open / list-owner split as
-      // subjects above. Requires the joinCodes pointers to exist first (backfill
-      // migration) - do not deploy this before that runs.
+      // js/student.js join flow). List is owner-only. Same get-open /
+      // list-owner split as subjects above. Class lists and join codes are not
+      // kept here (see classPrivate below).
       allow get: if isSignedIn();
       allow list: if isSignedIn() && (isSuperAdmin() || resource.data.ownerEmail == request.auth.token.email);
       allow create: if (isSuperAdmin()
