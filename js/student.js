@@ -1,6 +1,6 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId, isHttpUrl, enrollmentRef, canRemoveSubmission, clockSkewMs } from "./shared.js?v=5";
-import { guardPage, signOutUser } from "./auth.js?v=9";
+import { guardPage, signOutUser } from "./auth.js?v=10";
 import { isLmsApp, isAndroid, wantsApk, setScreenshotBlock, APP_APK_URL, APK_INSTALL_STEPS_HTML } from "./app-bridge.js?v=4";
 import { startApkDownload } from "./pwa-install.js?v=3";
 import {
@@ -11,13 +11,13 @@ import { runCode } from "./runner.js?v=1";
 import { codeBlockHtml, highlightWithin } from "./highlight.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
-import { seededShuffle, quizDeadlineMs, servedQuestions, QUIZ_BREACH_LIMIT, isSplitWindow, hasSecondScreen } from "./quiz.js?v=8";
+import { seededShuffle, quizDeadlineMs, servedQuestions, QUIZ_BREACH_LIMIT, isSplitWindow, hasSecondScreen } from "./quiz.js?v=9";
 import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
 import {
   readCache, writeCache, staleSectionIds, assignmentDelta, asDoc, chunk, readStore, writeStore, fitToBudget,
   SUB_PREFIX, SUB_CACHE_TTL_MS, TERM_PREFIX, TERM_CACHE_TTL_MS, dropOldAssignmentCaches,
-} from "./assignment-cache.js?v=4";
+} from "./assignment-cache.js?v=5";
 import { pickNames, quizCount, publicAssignment } from "./private-data.js?v=1";
 
 dropOldAssignmentCaches();
@@ -2721,7 +2721,7 @@ el("sign-out").addEventListener("click", signOutUser);
 // while the student has unsaved photos, typed code/link, or a quiz on screen
 // (then a toast asks them to refresh after submitting). A sessionStorage marker
 // stops a reload loop if a cached shell keeps serving the old version.
-const APP_VERSION = 14;
+const APP_VERSION = 15;
 let versionToastShown = false;
 
 function hasTypedWork() {
