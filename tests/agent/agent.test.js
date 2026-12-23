@@ -88,7 +88,7 @@ describe("subs-pull", () => {
     const out = tmp();
     const r = await pull.pullSubs({ assignment: "as1", out });
     expect(r.results.map((x) => x.submissionId)).toEqual(["s1"]);
-    expect(readdirSync(out).sort()).toEqual(["assignment.json", "s1"]);
+    expect(readdirSync(out).sort()).toEqual(["assignment.json", "flags.json", "s1"]);
     const meta = JSON.parse(readFileSync(join(out, "s1", "meta.json"), "utf8"));
     expect(meta.cap).toBe(40);
     expect(meta.photos).toEqual(["photo-1.png"]);
@@ -113,15 +113,33 @@ describe("subs-pull", () => {
 });
 
 describe("grade-publish + undo", () => {
-  const g = (id, over = {}) => ({ submissionId: id, score: 40, feedback: "Good work, clear steps.", confidence: 0.9, ...over });
+  // 40/50 = 16 of 20 items done would give 50, so these publish 40 as the teacher's change.
+  const g = (id, over = {}) => ({ submissionId: id, score: 40, done: 16, total: 20, parts: [{ part: "Part I", done: 16, total: 20 }], overrideReason: "teacher lean", feedback: "Good work, clear steps. Item 17 is blank.", confidence: 0.9, ...over });
+
+  // A pulled folder: grades.json plus the flags.json that subs-pull writes.
+  const folder = (grades, { ids = grades.map((x) => x.submissionId), flags = [] } = {}) => {
+    const dir = tmp();
+    writeFileSync(join(dir, "flags.json"), JSON.stringify({ assignmentId: "as1", documentsRead: 1, photos: Object.fromEntries(ids.map((i) => [i, 1])), flags }));
+    writeFileSync(join(dir, "grades.json"), JSON.stringify(grades));
+    return { dir, gradesFile: join(dir, "grades.json") };
+  };
+  const run = (gradesFile, opts = {}) => publish.publishGrades({ assignment: "as1", gradesFile, ...opts });
+  // Dry run, then the real publish, as the skill does it.
+  const publishAll = async (grades, opts) => {
+    const { gradesFile } = folder(grades, opts);
+    await run(gradesFile, { dryRun: true });
+    return run(gradesFile);
+  };
+  const statusOf = async (id) => (await db.collection("submissions").doc(id).get()).data().status;
+  const audits = (dir) => readdirSync(dir).filter((f) => f.startsWith("audit-"));
 
   it("publishes the site shape, bumps the marker, writes an audit line", async () => {
     await sub("s1");
-    const r = await publish.publishGrades({ assignment: "as1", grades: [g("s1")], auditDir: tmp() });
+    const r = await publishAll([g("s1")]);
     expect(r.published).toHaveLength(1);
     const s = (await db.collection("submissions").doc("s1").get()).data();
     expect(s.status).toBe("published");
-    expect(s.finalGrade).toEqual({ score: 40, feedback: "Good work, clear steps." });
+    expect(s.finalGrade).toEqual({ score: 40, feedback: "Good work, clear steps. Item 17 is blank." });
     expect(typeof s.publishedAt).toBe("number");
     expect(typeof (await db.collection("enrollments").doc("en1").get()).data().subsVersion).toBe("number");
     const lines = readFileSync(r.auditFile, "utf8").trim().split("\n").map((l) => JSON.parse(l));
@@ -134,10 +152,10 @@ describe("grade-publish + undo", () => {
     await sub("pub", { status: "published" });
     for (const id of ["low", "sr", "bf", "hi", "nan"]) await sub(id);
     await sub("ret", { returnCount: 2 });
-    const r = await publish.publishGrades({ assignment: "as1", auditDir: tmp(), grades: [
+    const r = await publishAll([
       g("pub"), g("low", { confidence: 0.3 }), g("sr", { skipReason: "private link" }), g("bf", { feedback: "  " }),
       g("hi", { score: 51 }), g("nan", { score: NaN }), g("ret", { score: 35 }),
-    ] });
+    ]);
     expect(r.published).toHaveLength(0);
     expect(r.skipped.map((x) => x.submissionId).sort()).toEqual(["bf", "low", "pub", "sr"]);
     expect(r.errors.map((x) => x.submissionId).sort()).toEqual(["hi", "nan", "ret"]);
@@ -148,24 +166,24 @@ describe("grade-publish + undo", () => {
 
   it("refuses another owner's submission", async () => {
     await sub("o", { ownerEmail: OTHER });
-    const r = await publish.publishGrades({ assignment: "as1", grades: [g("o")], auditDir: tmp() });
+    const r = await publishAll([g("o")]);
     expect(r.errors).toHaveLength(1);
     expect((await db.collection("submissions").doc("o").get()).data().status).toBe("pending");
   });
 
   it("dry-run writes nothing", async () => {
     await sub("s1");
-    const dir = tmp();
-    const r = await publish.publishGrades({ assignment: "as1", grades: [g("s1")], dryRun: true, auditDir: dir });
+    const { dir, gradesFile } = folder([g("s1")]);
+    const r = await run(gradesFile, { dryRun: true });
     expect(r.published).toHaveLength(1);
     expect((await db.collection("submissions").doc("s1").get()).data().status).toBe("pending");
-    expect(readdirSync(dir)).toHaveLength(0);
+    expect(readdirSync(dir).sort()).toEqual(["flags.json", "grades.json", "preview.json"]);
     expect((await db.collection("enrollments").doc("en1").get()).data().subsVersion).toBeUndefined();
   });
 
   it("undo restores, and skips docs edited since", async () => {
     await sub("s1"); await sub("s2", { studentUID: "stu2" });
-    const r = await publish.publishGrades({ assignment: "as1", grades: [g("s1"), g("s2")], auditDir: tmp() });
+    const r = await publishAll([g("s1"), g("s2")]);
     await db.collection("submissions").doc("s2").update({ "finalGrade.score": 45 }); // teacher edit
     const u = await undo.undoRun({ audit: r.auditFile });
     expect(u.restored.map((x) => x.submissionId)).toEqual(["s1"]);
@@ -181,7 +199,7 @@ describe("grade-publish + undo", () => {
 
   it("return: no returnCount penalty, no score, archives an attempt, bumps marker", async () => {
     await sub("r1", { photoPages: ["data:image/webp;base64,AAA"] });
-    const r = await publish.publishGrades({ assignment: "as1", grades: [ret("r1")], auditDir: tmp() });
+    const r = await publishAll([ret("r1")]);
     expect(r.returned).toHaveLength(1);
     const s = (await db.collection("submissions").doc("r1").get()).data();
     expect(s.status).toBe("returned");
@@ -196,21 +214,21 @@ describe("grade-publish + undo", () => {
 
   it("action skip writes nothing; return dry-run writes nothing; unknown action errors", async () => {
     await sub("k1"); await sub("k2"); await sub("k3");
-    const dir = tmp();
-    const r = await publish.publishGrades({ assignment: "as1", dryRun: true, auditDir: dir, grades: [
+    const { dir, gradesFile } = folder([
       { submissionId: "k1", action: "skip", reason: "blurry photo" }, ret("k2"), { submissionId: "k3", action: "zap" },
-    ] });
+    ]);
+    const r = await run(gradesFile, { dryRun: true });
     expect(r.skipped.map((x) => x.submissionId)).toEqual(["k1"]);
     expect(r.returned.map((x) => x.submissionId)).toEqual(["k2"]);
     expect(r.errors.map((x) => x.submissionId)).toEqual(["k3"]);
     for (const id of ["k1", "k2", "k3"]) expect((await db.collection("submissions").doc(id).get()).data().status).toBe("pending");
     expect((await db.collection("submissionAttempts").get()).size).toBe(0);
-    expect(readdirSync(dir)).toHaveLength(0);
+    expect(audits(dir)).toHaveLength(0);
   });
 
   it("undo of a return restores pending and deletes the attempt; skips if student resubmitted", async () => {
     await sub("u1"); await sub("u2", { studentUID: "stu2" });
-    const r = await publish.publishGrades({ assignment: "as1", grades: [ret("u1"), ret("u2")], auditDir: tmp() });
+    const r = await publishAll([ret("u1"), ret("u2")]);
     await db.collection("submissions").doc("u2").update({ status: "pending", submittedAt: Date.now() }); // student resubmitted
     const u = await undo.undoRun({ audit: r.auditFile });
     expect(u.restored.map((x) => x.submissionId)).toEqual(["u1"]);
@@ -221,6 +239,135 @@ describe("grade-publish + undo", () => {
     expect(s.returnedAt).toBeUndefined();
     expect((await db.collection("submissionAttempts").where("submissionId", "==", "u1").get()).size).toBe(0);
     expect((await db.collection("submissionAttempts").where("submissionId", "==", "u2").get()).size).toBe(1);
+  });
+
+  it("refuses a score that does not match the counts, and accepts it with overrideReason", async () => {
+    await sub("m1"); await sub("m2", { studentUID: "stu2" });
+    const partial = { done: 12, total: 20, parts: [{ part: "Part I", done: 12, total: 20 }], feedback: "Items 13-20 are blank." };
+    const r = await publishAll([g("m1", { ...partial, score: 40, overrideReason: undefined }), g("m2", { ...partial, score: 40, overrideReason: "teacher: neat work" })]);
+    expect(r.errors).toEqual([{ submissionId: "m1", reason: expect.stringMatching(/rule gives 30/) }]);
+    expect(r.published.map((x) => x.submissionId)).toEqual(["m2"]);
+    expect(await statusOf("m1")).toBe("pending");
+  });
+
+  it("writes nothing without a preview, after an edit, or when the preview expired", async () => {
+    await sub("s1");
+    const { dir, gradesFile } = folder([g("s1")]);
+    await expect(run(gradesFile)).rejects.toThrow(/dry run/i);
+    await run(gradesFile, { dryRun: true });
+    writeFileSync(gradesFile, JSON.stringify([g("s1", { score: 41 })]));
+    await expect(run(gradesFile)).rejects.toThrow(/changed/);
+    await run(gradesFile, { dryRun: true });
+    await expect(run(gradesFile, { now: Date.now() + 25 * 3600 * 1000 })).rejects.toThrow(/24 hours/);
+    await expect(run(gradesFile, { minConfidence: 0.2 })).rejects.toThrow(/dry run/i);
+    expect(await statusOf("s1")).toBe("pending");
+    expect(audits(dir)).toHaveLength(0);
+    expect((await db.collection("enrollments").doc("en1").get()).data().subsVersion).toBeUndefined();
+    expect((await run(gradesFile)).published).toHaveLength(1);
+  });
+
+  it("refuses a flagged entry until flagReviewed, and entries that were never pulled", async () => {
+    await sub("f1"); await sub("f2", { studentUID: "stu2" });
+    const flags = [{ type: "same-photo-different-students", submissionIds: ["f1", "f2"] }];
+    const r = await publishAll([g("f1"), ret("f2"), g("late")], { ids: ["f1", "f2"], flags });
+    expect(r.errors.map((x) => x.submissionId).sort()).toEqual(["f1", "f2", "late"]);
+    expect(await statusOf("f1")).toBe("pending");
+    const ok = await publishAll([g("f1", { flagReviewed: true })], { flags });
+    expect(ok.published).toHaveLength(1);
+  });
+
+  it("refuses a folder with no flags.json or one pulled for another assignment", async () => {
+    await sub("s1");
+    const { dir, gradesFile } = folder([g("s1")]);
+    writeFileSync(join(dir, "flags.json"), JSON.stringify({ assignmentId: "as2", photos: {}, flags: [] }));
+    await expect(run(gradesFile, { dryRun: true })).rejects.toThrow(/as2/);
+    const bare = tmp();
+    writeFileSync(join(bare, "grades.json"), JSON.stringify([g("s1")]));
+    await expect(run(join(bare, "grades.json"), { dryRun: true })).rejects.toThrow(/subs-pull/);
+  });
+
+  it("guards feedback against the student's name from the submission", async () => {
+    await sub("s1", { studentName: "Testa Sample" });
+    const r = await publishAll([g("s1", { feedback: "Good work Testa, item 17 is blank." })]);
+    expect(r.errors[0].reason).toMatch(/name/);
+    expect(await statusOf("s1")).toBe("pending");
+  });
+
+  it("never writes the private fields to Firestore", async () => {
+    await sub("s1"); await sub("s2", { studentUID: "stu2" });
+    const secret = { correct: 3, checked: 16, wrongItems: ["ZZ-9"], misconception: "SECRETNOTE", overrideReason: "SECRETWHY", recount: { done: 16, total: 20 }, flagReviewed: true };
+    const r = await publishAll([g("s1", secret), ret("s2", secret)]);
+    expect(r.published).toHaveLength(1);
+    expect(r.returned).toHaveLength(1);
+    const docs = [...(await db.collection("submissions").get()).docs, ...(await db.collection("submissionAttempts").get()).docs, ...(await db.collection("enrollments").get()).docs];
+    const written = JSON.stringify(docs.map((d) => d.data()));
+    expect(written).not.toMatch(/SECRET|ZZ-9|correct|checked|wrongItems|misconception|overrideReason|recount|flagReviewed|"done"|"parts"/);
+    expect(readFileSync(r.auditFile, "utf8")).not.toMatch(/SECRET|ZZ-9/);
+  });
+
+  it("dry run lists entries that need a second look", async () => {
+    await sub("s1");
+    const { gradesFile } = folder([g("s1", { confidence: 0.8 })]);
+    const r = await run(gradesFile, { dryRun: true });
+    expect(r.secondLook).toEqual([{ submissionId: "s1", why: expect.stringMatching(/confidence[\s\S]*override/), recount: "not recorded" }]);
+  });
+
+  it("undo still restores a run recorded in the old audit format", async () => {
+    await sub("o1", { status: "published", finalGrade: { score: 40, feedback: "ok" }, publishedAt: 5 });
+    const audit = join(tmp(), "audit-old.jsonl");
+    writeFileSync(audit, JSON.stringify({ ts: 5, submissionId: "o1", assignmentId: "as1", sectionId: "sec1", studentUID: "stu1", previous: { finalGrade: null, status: "pending", publishedAt: null }, new: { finalGrade: { score: 40, feedback: "ok" }, status: "published", publishedAt: 5 } }) + "\n");
+    expect((await undo.undoRun({ audit })).restored).toHaveLength(1);
+    expect(await statusOf("o1")).toBe("pending");
+  });
+});
+
+describe("subs-pull copy check", () => {
+  const png = (text) => "data:image/png;base64," + Buffer.from(text).toString("base64");
+  const read = (...p) => JSON.parse(readFileSync(join(...p), "utf8"));
+
+  it("flags the same photo across students, a second submission and a reused photo", async () => {
+    await sub("c1", { studentUID: "stu1", photoPages: [png("same")] });
+    await sub("c2", { studentUID: "stu2", photoPages: [png("same")] });
+    await sub("c3", { studentUID: "stu3", photoPages: [png("x"), png("x")] });
+    await sub("c4", { studentUID: "stu4", photoPages: [png("y")] });
+    await sub("c5", { studentUID: "stu4", photoPages: [png("z")] });
+    const out = tmp();
+    const r = await pull.pullSubs({ assignment: "as1", out });
+    const file = read(out, "flags.json");
+    expect(file.flags.map((f) => `${f.type}:${f.submissionIds.join("+")}`).sort()).toEqual([
+      "photo-reused-in-submission:c3", "same-photo-different-students:c1+c2", "student-submitted-twice:c4+c5",
+    ]);
+    expect(file.photos).toEqual({ c1: 1, c2: 1, c3: 2, c4: 1, c5: 1 });
+    expect(read(out, "c1", "meta.json").flags).toHaveLength(1);
+    expect(read(out, "c1", "meta.json").photoHashes[0]).toMatch(/^[0-9a-f]{64}$/);
+    expect(r.documentsRead).toBe(6); // the assignment + 5 pending
+  });
+
+  it("compares with earlier pulls for free, and with graded work only with compareGraded", async () => {
+    await sub("old", { studentUID: "stu1", photoPages: [png("first")] });
+    await sub("graded", { studentUID: "stu2", photoPages: [png("second")], status: "published" });
+    await sub("other", { studentUID: "stu5", photoPages: [png("second")], status: "published", assignmentId: "as2" });
+    const out = tmp();
+    await pull.pullSubs({ assignment: "as1", out });
+    await db.collection("submissions").doc("old").update({ status: "published" });
+    await sub("new1", { studentUID: "stu3", photoPages: [png("first")] });
+    await sub("new2", { studentUID: "stu4", photoPages: [png("second")] });
+    const plain = await pull.pullSubs({ assignment: "as1", out });
+    expect(plain.documentsRead).toBe(3);
+    expect(plain.flags.map((f) => f.submissionIds.join("+"))).toEqual(["new1+old"]);
+    const wide = await pull.pullSubs({ assignment: "as1", out, compareGraded: true });
+    expect(wide.documentsRead).toBe(5);
+    expect(wide.flags.map((f) => f.submissionIds.join("+")).sort()).toEqual(["graded+new2", "new1+old"]);
+    expect(readdirSync(out)).not.toContain("graded");
+    expect(read(out, "flags.json").comparedGraded).toBe(true);
+  });
+
+  it("a new pull cancels the earlier preview", async () => {
+    await sub("s1");
+    const out = tmp();
+    writeFileSync(join(out, "preview.json"), "{}");
+    await pull.pullSubs({ assignment: "as1", out });
+    expect(readdirSync(out)).not.toContain("preview.json");
   });
 });
 
