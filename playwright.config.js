@@ -1,7 +1,7 @@
 import { defineConfig, devices } from "@playwright/test";
 
 // Playwright drives the REAL static pages served exactly as in the repo's
-// documented preview (`python -m http.server 8420`). The smoke specs block
+// documented preview, by scripts/test-server.mjs. The smoke specs block
 // production Firebase hosts (see tests/e2e/smoke.spec.js) so a test run can
 // never read or write real teacher/student data.
 //
@@ -40,7 +40,7 @@ export default defineConfig({
     { name: "mobile", use: { ...devices["Pixel 5"] } },
   ],
   webServer: {
-    command: `python -m http.server ${PORT}`,
+    command: `node scripts/test-server.mjs ${PORT}`,
     url: `http://localhost:${PORT}`,
     reuseExistingServer: !process.env.CI,
     timeout: 30000,

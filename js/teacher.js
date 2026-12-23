@@ -1811,8 +1811,9 @@ async function loadSubjects() {
         subjectNames.get(b.dataset.deleteSubject) || ""
       );
       if (!ok) return;
-      b.disabled = true;
-      await cascadeDeleteSubject(b.dataset.deleteSubject);
+      const done = await runGuarded(b, "Couldn't delete the subject. Some of it may already be deleted. Please try again.",
+        () => cascadeDeleteSubject(b.dataset.deleteSubject));
+      if (!done) return;
       invalidateStructure(); // cached names/headcounts changed
       toast("Deleted.");
       loadSubjects();
@@ -2140,8 +2141,9 @@ async function loadSections() {
         sectionNames.get(b.dataset.deleteSection) || ""
       );
       if (!ok) return;
-      b.disabled = true;
-      await cascadeDeleteSection(b.dataset.deleteSection);
+      const done = await runGuarded(b, "Couldn't delete the section. Some of it may already be deleted. Please try again.",
+        () => cascadeDeleteSection(b.dataset.deleteSection));
+      if (!done) return;
       invalidateStructure(); // cached names/headcounts changed
       toast("Deleted.");
       loadSections();

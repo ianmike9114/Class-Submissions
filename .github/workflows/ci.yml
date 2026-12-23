@@ -55,10 +55,6 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      # Static preview server uses Python's http.server (see playwright.config.js).
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.x"
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e
 

@@ -355,7 +355,8 @@ test("records not moved yet keep working, and the move changes nothing anyone se
       seen[key] = await t.locator("#submissions-list").innerText();
     }
     await t.close();
-    return seen;
+    // Words and scores only: spacing depends on whether the view had been painted yet.
+    return Object.fromEntries(Object.entries(seen).map(([k, v]) => [k, v.replace(/\s+/g, " ").trim()]));
   };
 
   const before = await snapshot();
@@ -399,6 +400,23 @@ test("the join code button rebuilds a missing code record, with names", async ({
   expect(await read("joinCodes", "NOPTR2")).toEqual({ sectionId: "noPointer", ownerEmail: TEACHER, names: ["TAMAD, JUAN"] });
   // A moved section's code comes from its private record.
   expect((await read("joinCodes", "JRNY22")).names).toEqual(["MAKILING, MARIA", "PENDUKO, PEDRO"]);
+});
+
+test("a section that can't be deleted says so and the button works again", async ({ page }) => {
+  const kept = await read("classPrivate", sectionId);
+  await write("classPrivate", sectionId, { ...kept, ownerEmail: "someone.else@test.com" });
+  const t = await teacherPage(page);
+  await openSubject(t, "Lists Subject");
+  t.removeAllListeners("dialog");
+  const said = [];
+  t.on("dialog", (d) => { said.push(d.message()); d.accept("Section Lists"); });
+  const del = t.locator(`#sections-list [data-delete-section="${sectionId}"]`);
+  await del.click();
+  await expect.poll(() => said.join(" | "), { timeout: 15000 }).toContain("Couldn't delete the section");
+  await expect(del).toBeEnabled();
+  await t.close();
+  await write("classPrivate", sectionId, kept);
+  expect(await read("sections", sectionId)).toBeTruthy();
 });
 
 test("deleting a section removes its private record and join code", async ({ page }) => {
