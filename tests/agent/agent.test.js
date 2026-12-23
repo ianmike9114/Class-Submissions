@@ -368,6 +368,52 @@ describe("grade-publish + undo", () => {
     expect(r.overrides).toContainEqual({ submissionId: "k1", what: "score 40, the rule gives 50", reason: "teacher lean" });
   });
 
+  it("keeps teacherNote private and prints a review row and note for every entry", async () => {
+    await sub("t1", { studentName: "Alpha Sample" }); await sub("t2", { studentName: "Bravo Sample", studentUID: "stu2" }); await sub("t3", { studentName: "Charlie Sample", studentUID: "stu3" });
+    const dirOf = async (grades) => {
+      const made = await folder(grades);
+      for (const [i, n] of [["t1", "Alpha Sample"], ["t2", "Bravo Sample"], ["t3", "Charlie Sample"]]) {
+        mkdirSync(join(made.dir, i)); writeFileSync(join(made.dir, i, "meta.json"), JSON.stringify({ studentName: n }));
+      }
+      return made;
+    };
+    const { gradesFile } = await dirOf([
+      g("t1", { teacherNote: "SECRETNOTE one", correct: 15, checked: 16, wrongItems: ["I-3"] }), ret("t2", { teacherNote: "SECRETNOTE two" }),
+      { submissionId: "t3", action: "skip", reason: "blank page", teacherNote: "SECRETNOTE three" },
+    ]);
+    const dry = await run(gradesFile, { dryRun: true });
+    expect(dry.notes.map((n) => [n.student, n.note])).toEqual([["Alpha Sample", "SECRETNOTE one"], ["Bravo Sample", "SECRETNOTE two"], ["Charlie Sample", "SECRETNOTE three"]]);
+    expect(dry.review).toEqual([
+      { student: "Alpha Sample", action: "publish", done: "16/20", score: "40/50", correct: "15/16", wrong: "I-3", text: "Good work, clear steps. Item 17 is blank." },
+      { student: "Bravo Sample", action: "return", done: "-", score: "-", correct: "-", wrong: "", text: "Please write each question with your answer." },
+      { student: "Charlie Sample", action: "skip", done: "-", score: "-", correct: "-", wrong: "", text: "skip: blank page" },
+    ]);
+    const r = await run(gradesFile);
+    const docs = [...(await db.collection("submissions").get()).docs, ...(await db.collection("submissionAttempts").get()).docs];
+    expect(JSON.stringify(docs.map((d) => d.data()))).not.toMatch(/SECRETNOTE|teacherNote/);
+    expect(readFileSync(r.auditFile, "utf8")).not.toMatch(/SECRETNOTE/);
+  });
+
+  it("validates a flagged skip's if-cleared block, then publishes it after three changes", async () => {
+    await sub("f1"); await sub("bad", { studentUID: "stu2" });
+    const flags = [{ type: "student-submitted-twice", submissionIds: ["f1", "bad"] }];
+    const held = { action: "skip", reason: "ask about the copy flag", recount: { done: 16, total: 20 } };
+    const { gradesFile } = await folder([g("f1", held), g("bad", { ...held, score: 45, overrideReason: undefined })], { flags });
+    const dry = await run(gradesFile, { dryRun: true });
+    expect(dry.errors).toEqual([{ submissionId: "bad", reason: expect.stringMatching(/if cleared.*rule gives 50/i) }]);
+    expect(dry.review[0].text).toBe("skip: ask about the copy flag. If cleared: 16/20 done, 40/50");
+    expect(dry.secondLook.map((x) => x.recount)).toEqual(["recorded", "recorded"]);
+    writeFileSync(gradesFile, JSON.stringify([g("f1", { ...held, action: "publish", flagReviewed: true, feedback: "Item 17 is blank." })]));
+    await run(gradesFile, { dryRun: true });
+    expect((await run(gradesFile)).published.map((x) => x.submissionId)).toEqual(["f1"]);
+  });
+
+  it("a skip never needs a recount", async () => {
+    await sub("s1");
+    const { gradesFile } = await folder([{ submissionId: "s1", action: "skip", reason: "blank" }], { flags: [{ type: "student-submitted-twice", submissionIds: ["s1"] }] });
+    expect((await run(gradesFile, { dryRun: true })).secondLook[0].recount).toBe("not needed");
+  });
+
   it("works without a key and says so", async () => {
     await sub("s1");
     const { gradesFile } = await folder([g("s1")]);

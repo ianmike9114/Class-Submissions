@@ -3,10 +3,10 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadKey } from "./answer-key.mjs";
+import { loadKey, readableItems } from "./answer-key.mjs";
 import { parseArgs, isMain } from "./cli.mjs";
-import { FLAG_TEXT, readPull } from "./copy-check.mjs";
-import { checkEntry, overrideOf, recountMissing, secondLook } from "./grade-rules.mjs";
+import { FLAG_TEXT, pulledName, readPull } from "./copy-check.mjs";
+import { checkEntry, clearedText, hasCleared, overrideOf, recountMissing, secondLook, sentences, skippedProblem, wrongText } from "./grade-rules.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = join("tools", "lms-agent", "out") + sep;
@@ -34,27 +34,36 @@ export function writeReport({ assignment, gradesFile }) {
   const pull = readPull(dir, assignment);
   const key = loadKey(assignment);
 
-  const done = [], notPublished = [], second = [], overrides = [];
-  const names = new Map();
-  const nameOf = (id) => {
-    if (!names.has(id)) {
-      let meta = null;
-      if (/^[\w-]+$/.test(id)) { try { meta = readJson(join(dir, id, "meta.json")); } catch { /* not pulled */ } }
-      names.set(id, meta);
-    }
-    return names.get(id)?.studentName || id;
-  };
+  const done = [], notPublished = [], second = [], overrides = [], notes = [];
+  const entries = readJson(file);
+  // Names instead of ids everywhere, including ids written inside a reason or note.
+  const flagNames = new Map(pull.flags.flatMap((f) => f.submissionIds.map((id, i) => [id, f.studentNames?.[i]])));
+  const nameOf = (id) => pulledName(dir, id) || flagNames.get(id) || id;
+  const ids = [...new Set([...pull.photos.keys(), ...flagNames.keys(), ...entries.map((g) => String(g.submissionId || ""))])]
+    .filter((id) => /^[\w-]+$/.test(id)).sort((a, b) => b.length - a.length);
+  const anyId = ids.length ? new RegExp(`(?<![\\w-])(${ids.join("|")})(?![\\w-])`, "g") : null;
+  const named = (text) => (anyId ? String(text ?? "").replace(anyId, nameOf) : String(text ?? ""));
 
-  for (const g of readJson(file)) {
+  for (const g of entries) {
     const id = String(g.submissionId || "");
     const name = nameOf(id);
-    const meta = names.get(id);
+    let meta = null;
+    if (pulledName(dir, id)) meta = readJson(join(dir, id, "meta.json"));
     const flagged = pull.flagged.has(id);
     const why = secondLook(g, { cap: meta?.cap, flagged, photos: pull.photos.get(id), medianPhotos: pull.medianPhotos });
     if (why.length) second.push([name, why.join("; ") + (recountMissing(g, why) ? " (recount missing)" : "")]);
     const override = overrideOf(g, { cap: meta?.cap, key });
-    if (override) overrides.push([name, override.what, override.reason]);
-    if (g.action === "skip" || g.skipReason) { notPublished.push([name, g.reason || g.skipReason || "no reason given"]); continue; }
+    if (override) overrides.push([name, override.what, named(override.reason)]);
+    if (g.teacherNote) notes.push([name, named(g.teacherNote)]);
+    if (g.action === "skip" || g.skipReason) {
+      let reason = named(g.reason || g.skipReason || "no reason given");
+      if (flagged && hasCleared(g)) {
+        const problem = skippedProblem(g, { cap: meta?.cap, flagged, key });
+        reason = sentences(reason, problem ? `If cleared: not ready (${problem})` : clearedText(g, meta?.cap));
+      }
+      notPublished.push([name, reason]);
+      continue;
+    }
     if (!meta || !pull.photos.has(id)) { notPublished.push([name, "not in the last pull"]); continue; }
     const r = checkEntry(g, { cap: meta.cap, totalPoints: meta.totalPoints, studentName: meta.studentName, flagged, key });
     if (r.error || r.skip) { notPublished.push([name, r.error || r.skip]); continue; }
@@ -66,12 +75,13 @@ export function writeReport({ assignment, gradesFile }) {
     g.action === "return" ? "-" : g.basis === "rubric" ? "rubric" : `${g.done}/${g.total}`,
     g.action === "return" ? "returned" : `${g.score}/${cap}`,
     g.checked ? `${g.correct}/${g.checked}` : "-",
-    [g.feedback, g.wrongItems?.length && `Wrong: ${g.wrongItems.join(", ")}.`, g.misconception].filter(Boolean).join(" "),
+    g.feedback,
+    [wrongText(g, key), named(g.misconception)].filter(Boolean).join(". ") || "-",
   ]);
 
   const checked = done.filter(({ g }) => g.checked);
   const misses = new Map();
-  for (const { g } of checked) for (const item of new Set((g.wrongItems || []).map((w) => w.trim()))) misses.set(item, (misses.get(item) || 0) + 1);
+  for (const { g } of checked) for (const item of new Set((g.wrongItems || []).map((w) => readableItems(key, [w.trim()])))) misses.set(item, (misses.get(item) || 0) + 1);
   const hard = [...misses].filter(([, n]) => n * 2 >= checked.length).sort((a, b) => b[1] - a[1]).map(([item, n]) => [item, `${n} of ${checked.length}`]);
   const help = checked.filter(({ g }) => g.correct * 5 < g.checked * 3).map(({ g, name }) => [name, `${g.correct} of ${g.checked} checked items correct`]);
   const flags = pull.flags.map((f) => [FLAG_TEXT[f.type] || f.type, f.submissionIds.map(nameOf).join(", ")]);
@@ -89,7 +99,8 @@ h2{font-size:1.1em;margin-top:24px}
 <header><p><strong>Anonang National High School</strong></p><p>Anonang, San Fabian, Pangasinan</p></header>
 <h1>${esc(info.title)}</h1>
 <p>${KEY_NOTE[key ? "saved" : "none"]} Correct answers never change a score. This report is for the teacher only.</p>
-<h2>Scores</h2>${table(["Student", "Done", "Score", "Correct", "What to fix"], rows)}
+<h2>Scores</h2>${table(["Student", "Done", "Score", "Correct", "Feedback the student will see", "Wrong items (private)"], rows)}
+<h2>Notes for you</h2>${table(["Student", "Note"], notes)}
 <h2>Overrides</h2>${table(["Student", "What was changed", "Reason"], overrides)}
 <h2>Not published</h2>${table(["Student", "Reason"], notPublished)}
 <h2>Flags (questions to check, not conclusions)</h2>${table(["What was noticed", "Submissions"], flags)}

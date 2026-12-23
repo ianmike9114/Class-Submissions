@@ -70,6 +70,28 @@ export function keyFromContent(data) {
   return validateKey({ parts });
 }
 
+// "I-I-3, I-I-7" -> "Multiple Choice 3, 7", named after the activity. Raw labels when that is not possible.
+export function readableItems(key, labels) {
+  if (!key) return labels.join(", ");
+  const titles = key.parts.map((p) => {
+    const m = p.part.match(/^(Part [IVX]+)\s*-\s*[IVX]+\.\s*(.+)$/);
+    return m ? { half: m[1], title: m[2] } : { half: "", title: p.part };
+  });
+  const known = new Set();
+  const groups = key.parts.flatMap((p, i) => {
+    const wrong = p.items.map((item) => item.label).filter((l) => labels.includes(l));
+    wrong.forEach((l) => known.add(l));
+    if (!wrong.length) return [];
+    const numbers = p.items.map((item) => item.label.match(/\d+$/)?.[0]);
+    if (numbers.includes(undefined) || !unique(numbers)) return [wrong.join(", ")];
+    const { half, title } = titles[i];
+    const name = titles.filter((t) => t.title === title).length > 1 ? `${half} ${title}` : title;
+    return [`${name} ${wrong.map((l) => l.match(/\d+$/)[0]).join(", ")}`];
+  });
+  const unknown = labels.filter((l) => !known.has(l));
+  return [...groups, ...(unknown.length ? [unknown.join(", ")] : [])].join("; ");
+}
+
 // ----- private storage -----
 export function answerKeyPath(assignmentId) {
   if (!/^[\w-]+$/.test(String(assignmentId || ""))) throw new Error(`Not a usable assignment id: ${assignmentId}`);

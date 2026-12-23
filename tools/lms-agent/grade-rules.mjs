@@ -1,5 +1,5 @@
 // Pure grading rules shared by grade-publish and grade-report. No Firebase, no files.
-import { answersOf, containsPhrase, keyItems, plain } from "./answer-key.mjs";
+import { answersOf, containsPhrase, keyItems, plain, readableItems } from "./answer-key.mjs";
 
 // The teacher's completion rule: 80% or more done = cap, below that share x cap rounded up.
 export function ruleScore(done, total, cap) {
@@ -51,13 +51,17 @@ const rubricRecountProblem = ({ recount, score }, totalPoints) =>
     ? null : "rubric recount must be {score} within 10% of totalPoints of the score: resolve it or skip";
 
 // Private numbers for the teacher's report. They never change the score.
-function privateProblem({ correct, checked, total, wrongItems, misconception }) {
+const noteProblem = ({ teacherNote }) =>
+  teacherNote === undefined || (isText(teacherNote) && !/[\r\n]/.test(teacherNote)) ? null : "teacherNote must be one line of text";
+
+function privateProblem(entry) {
+  const { correct, checked, total, wrongItems, misconception } = entry;
   if (correct !== undefined || checked !== undefined) {
     if (!isCount(correct) || !isCount(checked) || correct > checked || (isCount(total) && checked > total)) return "correct and checked must be whole numbers with correct <= checked <= total";
   }
   if (wrongItems !== undefined && !(Array.isArray(wrongItems) && wrongItems.every(isText))) return "wrongItems must be a list of item labels";
   if (misconception !== undefined && (typeof misconception !== "string" || misconception.includes("\n"))) return "misconception must be one line of text";
-  return null;
+  return noteProblem(entry);
 }
 
 // "script" alone is a normal word in programming feedback; only the checking kind is refused.
@@ -207,4 +211,39 @@ export function overrideOf(entry, { cap, key = null }) {
   const what = !isRubric(entry) ? `score ${entry.score}, the rule gives ${ruleScore(entry.done, entry.total, cap)}`
     : key ? "rubric used although an answer key exists" : "rubric score with a note";
   return { what, reason: entry.overrideReason };
+}
+
+// A copy-flagged skip may already carry the numbers to publish if the teacher clears it.
+export const hasCleared = (entry) => entry.done !== undefined || entry.score !== undefined;
+
+function clearedProblem(entry, { cap, key, minConfidence }) {
+  const { done, total, score } = entry;
+  const counts = countsProblem(entry);
+  if (counts) return counts;
+  const computed = ruleScore(done, total, cap);
+  if (!Number.isFinite(score) || score <= 0 || score > cap) return `score must be above 0 and at most ${cap}; the rule gives ${computed}`;
+  if (score !== computed && !isText(entry.overrideReason)) return `score ${score} but the rule gives ${computed} for ${done}/${total}`;
+  if (!(Number(entry.confidence) >= minConfidence)) return `confidence must be at least ${minConfidence}`;
+  if (entry.recount === undefined) return "record recount too: flagged work is on the second-look list";
+  return privateProblem(entry) || (key ? keyProblem(entry, key, true) : null);
+}
+
+// Why a skip entry's private fields are not usable, or null. A skip writes nothing either way.
+export function skippedProblem(entry, { cap, flagged = false, key = null, minConfidence = 0.7 }) {
+  const note = noteProblem(entry);
+  if (note || !flagged || !hasCleared(entry)) return note;
+  const problem = clearedProblem(entry, { cap, key, minConfidence });
+  return problem && `"If cleared" fields: ${problem}`;
+}
+
+export function clearedText({ done, total, score, correct, checked }, cap) {
+  return `If cleared: ${done}/${total} done, ${score}/${cap}${checked ? `, ${correct}/${checked} correct` : ""}`;
+}
+
+export const sentences = (first, second) => `${String(first).replace(/[.\s]+$/, "")}. ${second}`;
+
+// Private "wrong items" wording for the report and the review table.
+export function wrongText({ correct, checked, wrongItems = [] }, key) {
+  if (checked > 0 && correct === 0) return `All ${checked}`;
+  return Array.isArray(wrongItems) ? readableItems(key, wrongItems.map((w) => String(w).trim())) : "";
 }

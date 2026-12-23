@@ -37,6 +37,13 @@ export function findFlags(items) {
   return [...found.values()];
 }
 
+// The student's name from the pulled folder, or "" when that submission is not in it.
+export function pulledName(dir, id) {
+  if (!/^[\w-]+$/.test(id)) return "";
+  try { return JSON.parse(readFileSync(join(dir, id, "meta.json"), "utf8")).studentName || ""; }
+  catch { return ""; }
+}
+
 // flags.json as written by subs-pull, next to grades.json.
 export function readPull(dir, assignment) {
   let data;

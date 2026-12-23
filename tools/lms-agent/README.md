@@ -49,10 +49,16 @@ node tools/lms-agent/drive-upload.mjs --file module.docx --kind module|worksheet
 | `feedback`, `confidence` | Blank feedback or confidence under 0.7 = skipped |
 | `recount` | Required for a real publish of anything on the second-look list. Worksheet `{done, total}` (over one item apart = refused); rubric `{score}` (over 10% of totalPoints apart = refused); return `true` |
 | `flagReviewed: true` | Needed to publish or return a flagged submission; only after the teacher decides |
+| `teacherNote` | One private line on any action; shown under "Notes for you" in the dry run and report |
+| Flagged `skip` | May carry `done`, `total`, `parts`, `score`, `confidence`, `recount`, `correct`, `checked`, `wrongItems`, checked like a publish; shown as "If cleared: ..." |
 | `correct`, `checked`, `wrongItems`, `misconception` | For the report only. Never change the score, never written to Firestore |
 
 **Preview.** `--dry-run` writes `preview.json` next to `grades.json`. A real run needs one that matches the file
 exactly (same `--min-confidence`) and is under 24 hours old. `subs-pull` deletes it.
+
+**Review table.** The dry run also prints one row per entry: student, action, done/total, score/cap,
+correct/checked, wrong items, and feedback or reason. The report shows item labels as "Multiple Choice 3, 7"
+using the key (raw labels without one).
 
 **Changed work.** `subs-pull` records each `submittedAt` and `returnCount`. If the live submission differs
 (the student resubmitted), publish and return refuse it: pull again.

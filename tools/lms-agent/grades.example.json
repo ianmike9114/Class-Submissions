@@ -42,5 +42,23 @@
     "feedback": "Improve your Organization: group each idea into its own paragraph.",
     "confidence": 0.9
   },
+  {
+    "submissionId": "example-copy-flag",
+    "action": "skip",
+    "reason": "Same photo as another submission: please check.",
+    "teacherNote": "Calibration suggestion: you gave more on a similar one; the rule gives 38.",
+    "done": 15,
+    "total": 20,
+    "parts": [
+      { "part": "Part I Matching", "done": 10, "total": 10 },
+      { "part": "Part II Sequencing", "done": 5, "total": 10 }
+    ],
+    "recount": { "done": 15, "total": 20 },
+    "score": 38,
+    "confidence": 0.9,
+    "correct": 12,
+    "checked": 15,
+    "wrongItems": ["I-3"]
+  },
   { "submissionId": "example-unreadable", "action": "skip", "reason": "photo too dark to read Part III" }
 ]

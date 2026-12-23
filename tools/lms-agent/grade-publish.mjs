@@ -6,8 +6,8 @@ import { dirname, join, resolve } from "node:path";
 import { loadKey } from "./answer-key.mjs";
 import { db, assertOwned, parseArgs, isMain } from "./admin.mjs";
 import { maxAfterReturns } from "./cap.mjs";
-import { readPull } from "./copy-check.mjs";
-import { checkEntry, overrideOf, recountMissing, secondLook } from "./grade-rules.mjs";
+import { pulledName, readPull } from "./copy-check.mjs";
+import { checkEntry, clearedText, hasCleared, overrideOf, recountMissing, secondLook, sentences, skippedProblem, wrongText } from "./grade-rules.mjs";
 import { touchStudentSubs } from "./touch.mjs";
 
 const PREVIEW_MS = 24 * 60 * 60 * 1000;
@@ -43,9 +43,11 @@ export async function publishGrades({ assignment, gradesFile, minConfidence = 0.
   const auditFile = join(dir, `audit-${stamp}.jsonl`);
   const summary = { published: [], returned: [], skipped: [], errors: [], secondLook: [], overrides: [], answerKey: !!key, auditFile: dryRun ? null : auditFile };
   const look = (g, cap) => secondLook(g, { cap, flagged: pull.flagged.has(g.submissionId), photos: pull.photos.get(g.submissionId), medianPhotos: pull.medianPhotos });
+  const caps = new Map();
   const note = (g, cap) => {
+    caps.set(g.submissionId, cap);
     const why = look(g, cap);
-    if (why.length) summary.secondLook.push({ submissionId: g.submissionId, why: why.join("; "), recount: g.recount === undefined ? "MISSING" : "recorded" });
+    if (why.length) summary.secondLook.push({ submissionId: g.submissionId, why: why.join("; "), recount: g.recount !== undefined ? "recorded" : g.action === "skip" ? "not needed" : "MISSING" });
     const override = overrideOf(g, { cap, key });
     if (override) summary.overrides.push({ submissionId: g.submissionId, ...override });
   };
@@ -57,7 +59,13 @@ export async function publishGrades({ assignment, gradesFile, minConfidence = 0.
     const err = (reason) => summary.errors.push({ submissionId: id, reason });
     if (!id) { err("missing submissionId"); continue; }
     const action = g.action || (g.skipReason ? "skip" : "publish");
-    if (action === "skip") { skip(`skip: ${g.reason || g.skipReason || "no reason given"}`); note({ ...g, action }); continue; }
+    if (action === "skip") {
+      const cap = maxAfterReturns(a.totalPoints, pull.versions.get(id)?.returnCount);
+      const problem = skippedProblem(g, { cap, flagged: pull.flagged.has(id), key, minConfidence });
+      if (problem) err(problem); else skip(`skip: ${g.reason || g.skipReason || "no reason given"}`);
+      note({ ...g, action }, cap);
+      continue;
+    }
     if (action !== "publish" && action !== "return") { err(`unknown action "${action}"`); continue; }
     if (!pull.photos.has(id)) { err("not in the last pull: run subs-pull again so it is counted and copy-checked"); continue; }
 
@@ -102,8 +110,31 @@ export async function publishGrades({ assignment, gradesFile, minConfidence = 0.
       }
     } catch (e) { err(e.message); }
   }
+  // One row per entry with what the teacher is asked to approve, and the private notes.
+  const nameOf = (id) => pulledName(dir, String(id)) || id;
+  summary.review = grades.map((g) => reviewRow(g, { student: nameOf(g.submissionId), cap: caps.get(g.submissionId), flagged: pull.flagged.has(g.submissionId), key, summary }));
+  summary.notes = grades.filter((g) => g.teacherNote).map((g) => ({ student: nameOf(g.submissionId), note: String(g.teacherNote) }));
   if (dryRun) writeFileSync(previewFile, JSON.stringify({ ...receipt, time: now }, null, 2));
   return summary;
+}
+
+function reviewRow(g, { student, cap, flagged, key, summary }) {
+  const id = g.submissionId;
+  const mine = (list) => list.find((x) => x.submissionId === id);
+  const action = g.action || (g.skipReason ? "skip" : "publish");
+  const publish = action === "publish";
+  const refused = !mine(summary.published) && !mine(summary.returned) && mine(summary.errors);
+  const skipped = mine(summary.skipped);
+  const cleared = action === "skip" && flagged && hasCleared(g) ? clearedText(g, cap) : "";
+  return {
+    student,
+    action: refused ? `${action} REFUSED` : skipped ? "skip" : action,
+    done: publish && g.total ? `${g.done}/${g.total}` : "-",
+    score: publish ? `${g.score}/${cap ?? "?"}` : "-",
+    correct: g.checked && action !== "skip" ? `${g.correct}/${g.checked}` : "-",
+    wrong: action === "skip" ? "" : wrongText(g, key),
+    text: refused ? refused.reason : !skipped ? String(g.feedback || "") : cleared ? sentences(skipped.reason, cleared) : skipped.reason,
+  };
 }
 
 // "Return for revision" like js/teacher.js:5167-5205, but WITHOUT returnCount: increment(1):
@@ -142,6 +173,8 @@ if (isMain(import.meta.url)) {
     if (r.errors.length) { console.log("Errors:"); console.table(r.errors); }
     if (!r.answerKey) console.log("No saved answer key for this assignment: parts and wrong items are not checked against one.");
     if (r.overrides.length) { console.log("Overrides (show the teacher each one with its reason):"); console.table(r.overrides); }
+    if (dry) { console.log("Review table for the teacher:"); console.table(r.review); }
+    if (r.notes.length) { console.log("Notes for you (private):"); console.table(r.notes); }
     if (r.secondLook.length) { console.log("Second look (recount from the photos before showing the teacher):"); console.table(r.secondLook); }
     console.log(`Summary: ${r.published.length} ${dry ? "would publish" : "published"}, ${r.returned.length} ${dry ? "would return" : "returned"}, ${r.skipped.length} skipped, ${r.errors.length} errors.`);
     if (r.auditFile && (r.published.length || r.returned.length)) console.log(`Audit: ${r.auditFile}\nUndo: node tools/lms-agent/grade-undo.mjs --audit "${r.auditFile}"`);
