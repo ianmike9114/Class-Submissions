@@ -5,14 +5,12 @@ when needed. Read before editing this area; add new notes for this area here.
 
 - **Multi-teacher isolation is write-side and submissions/enrollments-read
   enforced, not fully read-locked on `subjects`/`sections`/`assignments`.**
-  Those three collections stay readable by any signed-in user (unchanged
-  from single-teacher version) — technically sophisticated other teacher
-  could hand-craft raw query to list subject/section names across
-  teachers. No grades or student PII in those collections (that's
-  `submissions`/`enrollments`, which *are* fully owner-scoped on read);
-  accepted rather than splitting join-code lookup into separate
-  world-readable `joinCodes` collection, which true list-level lock-down
-  would require. Flag if this ever needs to change.
+  Those three collections stay readable by any signed-in user - technically
+  sophisticated other teacher could hand-craft raw query to list subject names
+  or titles across teachers. Class lists, join codes and quiz questions are not
+  on those documents (see `security.md`); grades are in `submissions`/
+  `enrollments`, which *are* fully owner-scoped on read. Flag if this ever
+  needs to change.
 - **Deleting subject, section, or assignment cascades** —
   `js/teacher.js`'s `cascadeDeleteSubject()`/`cascadeDeleteSection()`/
   `cascadeDeleteAssignment()` (built on shared `deleteWhere(collection,

@@ -19,11 +19,15 @@ when needed. Read before editing this area; add new notes for this area here.
 - **Student updates** are field-limited (`hasOnly`) with simple type/size checks.
 - Lookups per request stay small (`get`/`exists` well under the 10-per-request cap).
 
-## Known residual (not fixed)
+## Class lists and quiz questions
 
-Any signed-in Google account can still read `assignments` and single `sections` docs (including
-roster names) if it has the ids. Closing that needs moving the roster into an owner-only doc —
-a separate task.
+- `classPrivate/{sectionId}` (`ownerEmail`, `joinCode`, `roster`): the section's owner and super
+  admins only. `joinCodes/{code}.names` feeds the student's name picker.
+- `quizItems/{assignmentId}` (`ownerEmail`, `questions`): owner, super admin, or a student whose
+  quiz attempt exists.
+- Rules refuse adding or changing `roster`/`joinCode` on sections and `quiz.questions` on
+  assignments; records not moved yet still work until `tools/lms-agent/move-private-data.mjs` runs.
+- Section and assignment titles and instructions are readable by signed-in users by design.
 
 ## Headers (`vercel.json`)
 

@@ -22,16 +22,15 @@ when needed. Read before editing this area; add new notes for this area here.
   select/copy/right-click/paste, print hidden, question blurs when focus leaves,
   name/email watermark, and leaving the screen / PrintScreen / paste attempts
   are counted into `quizLog` and shown to the teacher as flags. **No web page can
-  block a screenshot or a second phone's camera** — don't promise that. A
-  tech-savvy student could also read the questions from the assignment doc
-  before pressing Start (assignments are world-readable); answers are safe in
-  owner-only `quizKeys`. Auto-score is computed on the teacher's side
+  block a screenshot or a second phone's camera** — don't promise that.
+  Questions live in `quizItems/{assignmentId}`, loaded after the attempt is
+  created (`loadQuizQuestions()`; a failed load offers "Try again"); the
+  assignment keeps only `drawCount`, `secondsPerItem`, `requireApp`,
+  `questionCount`. Answers are in owner-only `quizKeys`. Auto-score is computed on the teacher's side
   (`quizResultHtml()`, `js/quiz.js` `scoreQuiz()`), pre-fills the score box;
   teacher can "Accept" near-miss identification answers, then Publish as usual
   (no Return-for-revision for quizzes — "Allow retake" deletes the submission +
-  attempt instead). **`firestore.rules` adds `quizKeys` + `quizAttempts`
-  blocks — must `firebase deploy --only firestore:rules`**, else creating a
-  quiz fails (the app removes the half-made assignment and says so).
+  attempt instead). The assignment, key and questions are saved in one batch.
   **AI provider: Groq first, Gemini fallback.** `js/gemini.js`'s `draftText()`
   backs `generateQuiz()`/`generateCodeExample()`: tries Groq
   (model auto-picked: `openai/gpt-oss-120b` first, falls back via `/models` on model_not_found — llama-3.3-70b was retired Aug 2026; OpenAI-compatible, free key from console.groq.com,
