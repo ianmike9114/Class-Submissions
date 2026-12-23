@@ -3,3 +3,7 @@ tests/
 scripts/
 playwright*.config.js
 vitest*.config.js
+
+# local student photos and private answer keys
+tools/lms-agent/private/
+tools/lms-agent/out/
