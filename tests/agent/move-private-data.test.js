@@ -98,6 +98,15 @@ describe("apply", () => {
     expect(backup.docs["classPrivate/s1"]).toBeNull();
   });
 
+  it("creates a missing join code record and moves the class", async () => {
+    await db.doc("joinCodes/AAAAAA").delete();
+    const r = await apply();
+    expect(r.sections.skip).toEqual([]);
+    expect(r.mismatches).toEqual([]);
+    expect(r.notes).toEqual([{ id: "s1", note: "join code record created" }]);
+    await expectMoved();
+  });
+
   it("does nothing the second time", async () => {
     await apply();
     const before = await writeTimes();
@@ -132,16 +141,15 @@ describe("apply", () => {
     await set("submissions/qz_u2", { assignmentId: "qz", studentUID: "u2" }); // already handed in
     const r = await apply();
     const why = Object.fromEntries([...r.sections.skip, ...r.assignments.skip].map((x) => [x.id, x.reason]));
-    expect(why.noPointer).toMatch(/no join code record/);
     expect(why.shared).toMatch(/another section/);
     expect(why.foreign).toMatch(/owner/);
     expect(why.badPriv).toMatch(/owner/);
     expect(why.empty).toMatch(/no questions/);
     expect(why.running).toMatch(/running/);
-    expect(Object.keys(why)).toHaveLength(6);
-    expect((await get("sections/noPointer")).roster).toEqual(["A B"]);
+    expect(Object.keys(why)).toHaveLength(5);
+    expect((await get("classPrivate/noPointer")).roster).toEqual(["A B"]);
     expect((await get("assignments/running")).quiz.questions).toEqual(questions);
-    expect(r.stillOnOpenRecords.sort()).toEqual(["assignments/running", "sections/badPriv", "sections/foreign", "sections/noPointer", "sections/shared"]);
+    expect(r.stillOnOpenRecords.sort()).toEqual(["assignments/running", "sections/badPriv", "sections/foreign", "sections/shared"]);
     expect(r.mismatches).toEqual([]);
     await expectMoved();
   });

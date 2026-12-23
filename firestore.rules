@@ -420,11 +420,15 @@ service cloud.firestore {
       allow read: if isSignedIn()
                   && (isSuperAdmin()
                       || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email));
-      allow create: if isSuperAdmin()
-                    || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email);
-      allow update: if isSuperAdmin()
-                    || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email
-                        && request.resource.data.ownerEmail == request.auth.token.email);
+      // v 2 = saved together with quizItems, so a page from before that can't
+      // save a key that no longer fits its questions.
+      allow create: if request.resource.data.get('v', 1) == 2
+                    && (isSuperAdmin()
+                        || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email));
+      allow update: if request.resource.data.get('v', 1) == 2
+                    && (isSuperAdmin()
+                        || (isGrantedTeacher() && resource.data.ownerEmail == request.auth.token.email
+                            && request.resource.data.ownerEmail == request.auth.token.email));
       allow delete: if canActAsOwner(resource.data);
     }
 

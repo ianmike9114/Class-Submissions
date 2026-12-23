@@ -88,7 +88,6 @@ function planSection(id, section, priv, pointer) {
   const own = owner(section);
   const code = priv?.joinCode || section.joinCode || "";
   if (priv && priv.ownerEmail !== own) return { skip: "private record has another owner" };
-  if (code && !pointer) return { skip: "no join code record (press Migrate join codes, then run again)" };
   if (pointer && pointer.sectionId !== id) return { skip: "join code points to another section" };
   if (pointer && pointer.ownerEmail !== own) return { skip: "join code record has another owner" };
   const next = priv ?? { ownerEmail: own, joinCode: code, roster: section.roster || [] };
@@ -96,10 +95,11 @@ function planSection(id, section, priv, pointer) {
     || (has(section, "joinCode") && section.joinCode !== priv.joinCode));
   return {
     create: priv ? null : next,
-    code: pointer ? code : "",
+    code,
+    newPointer: code && !pointer ? { sectionId: id, ownerEmail: own } : null, // codes from before joinCodes existed
     names: rosterNames(next.roster),
     expected: next,
-    note: differs ? "newer private record kept" : "",
+    note: differs ? "newer private record kept" : code && !pointer ? "join code record created" : "",
   };
 }
 
@@ -210,7 +210,8 @@ export async function runMove({ apply = false, backupDir, live = false, now = Da
       const fresh = planSection(id, section, priv, code ? await read(tx, "joinCodes", code) : undefined);
       if (!fresh || fresh.skip) return fresh;
       if (fresh.create) tx.create(ref("classPrivate", id), fresh.create);
-      if (fresh.code) tx.update(ref("joinCodes", fresh.code), { names: fresh.names });
+      if (fresh.newPointer) tx.create(ref("joinCodes", fresh.code), { ...fresh.newPointer, names: fresh.names });
+      else if (fresh.code) tx.update(ref("joinCodes", fresh.code), { names: fresh.names });
       tx.update(ref("sections", id), { roster: FieldValue.delete(), joinCode: FieldValue.delete() });
       return fresh;
     });

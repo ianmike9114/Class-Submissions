@@ -671,7 +671,7 @@ describe("submissionAttempts: returned-version history", () => {
 });
 
 describe("quizKeys: answer key is owner-only", () => {
-  const key = { assignmentId: "qz1", ownerEmail: TEACHER_A, answers: { q1: 2 } };
+  const key = { assignmentId: "qz1", ownerEmail: TEACHER_A, answers: { q1: 2 }, v: 2 };
   it("owning teacher can create + read the key", async () => {
     const db = ctxFor("ua", TEACHER_A);
     await assertSucceeds(setDoc(doc(db, "quizKeys", "qz1"), key));
@@ -685,6 +685,13 @@ describe("quizKeys: answer key is owner-only", () => {
     await testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "quizKeys", "qz1"), key));
     await assertFails(getDoc(doc(ctxFor("ub", TEACHER_B), "quizKeys", "qz1")));
     await assertFails(setDoc(doc(ctxFor("ub", TEACHER_B), "quizKeys", "qz1"), { ...key, ownerEmail: TEACHER_B }));
+  });
+  it("a page that saves the key without its questions is refused", async () => {
+    const { v, ...oldKey } = key;
+    await assertFails(setDoc(doc(ctxFor("ua", TEACHER_A), "quizKeys", "qz1"), oldKey));
+    await testEnv.withSecurityRulesDisabled((ctx) => setDoc(doc(ctx.firestore(), "quizKeys", "qz1"), key));
+    await assertFails(setDoc(doc(ctxFor("ua", TEACHER_A), "quizKeys", "qz1"), oldKey));
+    await assertSucceeds(setDoc(doc(ctxFor("ua", TEACHER_A), "quizKeys", "qz1"), { ...key, answers: { q1: 0 } }));
   });
   it("a student cannot create a key", async () => {
     await assertFails(setDoc(doc(ctxFor("student1", "s1@x.com"), "quizKeys", "qz9"), key));
@@ -1159,7 +1166,7 @@ describe("class lists and quiz questions are private", () => {
       const db = teacherA();
       const make = writeBatch(db);
       make.set(doc(db, "assignments", "qBatch"), { ownerEmail: TEACHER_A, sectionId: "secA", title: "B", quiz: quizMeta });
-      make.set(doc(db, "quizKeys", "qBatch"), { assignmentId: "qBatch", ownerEmail: TEACHER_A, answers: {} });
+      make.set(doc(db, "quizKeys", "qBatch"), { assignmentId: "qBatch", ownerEmail: TEACHER_A, answers: {}, v: 2 });
       make.set(doc(db, "quizItems", "qBatch"), items);
       await assertSucceeds(make.commit());
       const drop = writeBatch(db);

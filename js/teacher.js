@@ -3834,7 +3834,7 @@ el("add-assignment-form").addEventListener("submit", async (e) => {
       ref = doc(collection(db, "assignments"));
       const batch = writeBatch(db);
       batch.set(ref, payload);
-      batch.set(doc(db, "quizKeys", ref.id), { assignmentId: ref.id, ownerEmail: state.viewAsEmail, answers: quizData.answers });
+      batch.set(doc(db, "quizKeys", ref.id), { assignmentId: ref.id, ownerEmail: state.viewAsEmail, answers: quizData.answers, v: 2 });
       batch.set(doc(db, "quizItems", ref.id), { ownerEmail: state.viewAsEmail, questions: quizData.questions });
       await batch.commit();
     } else {
@@ -4079,7 +4079,7 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
     const ref = doc(db, "assignments", assignmentId);
     if (quizData) {
       const batch = writeBatch(db);
-      batch.set(doc(db, "quizKeys", assignmentId), { assignmentId, ownerEmail: state.viewAsEmail, answers: quizData.answers });
+      batch.set(doc(db, "quizKeys", assignmentId), { assignmentId, ownerEmail: state.viewAsEmail, answers: quizData.answers, v: 2 });
       batch.set(doc(db, "quizItems", assignmentId), { ownerEmail: state.viewAsEmail, questions: quizData.questions });
       batch.update(ref, payload);
       await batch.commit();
