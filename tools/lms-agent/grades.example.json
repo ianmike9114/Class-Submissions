@@ -1,0 +1,46 @@
+[
+  {
+    "submissionId": "example-complete",
+    "action": "publish",
+    "done": 18,
+    "total": 20,
+    "parts": [
+      { "part": "Part I Matching", "done": 10, "total": 10 },
+      { "part": "Part II Sequencing", "done": 8, "total": 10 }
+    ],
+    "score": 50,
+    "feedback": "Complete. All parts answered.",
+    "confidence": 0.9,
+    "correct": 15,
+    "checked": 18,
+    "wrongItems": ["I-3", "II-2"],
+    "misconception": "Swaps the input and output steps."
+  },
+  {
+    "submissionId": "example-partial",
+    "action": "publish",
+    "done": 15,
+    "total": 20,
+    "parts": [
+      { "part": "Part I Matching", "done": 10, "total": 10 },
+      { "part": "Part II Sequencing", "done": 5, "total": 10 }
+    ],
+    "recount": { "done": 15, "total": 20 },
+    "score": 38,
+    "feedback": "Part II items 6-10 are missing, so the score is partial.",
+    "confidence": 0.9
+  },
+  {
+    "submissionId": "example-essay",
+    "action": "publish",
+    "basis": "rubric",
+    "criteria": [
+      { "name": "Content", "score": 25, "max": 30 },
+      { "name": "Organization", "score": 15, "max": 20 }
+    ],
+    "score": 40,
+    "feedback": "Improve your Organization: group each idea into its own paragraph.",
+    "confidence": 0.9
+  },
+  { "submissionId": "example-unreadable", "action": "skip", "reason": "photo too dark to read Part III" }
+]
