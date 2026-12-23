@@ -110,3 +110,11 @@ describe("secondLook unchanged for return entries", () => {
     expect(secondLook(entry({ action: "return" }), { cap: 50 })).toEqual([]);
   });
 });
+
+describe("two-word answers that are ordinary wording", () => {
+  const key = { parts: [{ part: "Part I", total: 2, items: [{ label: "I-1", answer: "B", accept: ["Safe Practice"] }, { label: "I-2", answer: "Anti-static wrist strap" }] }] };
+  it("may be mentioned, while longer answers may not", () => {
+    expect(feedbackProblem("Sort the Safe Practice items again.", { key })).toBeNull();
+    expect(feedbackProblem("You need the anti-static wrist strap.", { key })).toMatch(/answer/);
+  });
+});

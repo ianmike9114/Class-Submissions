@@ -85,7 +85,8 @@ function givesAway(text, key, parts) {
   if (!key) return false;
   const items = keyItems(key);
   const labels = [...parts, ...key.parts].map((p) => p.part);
-  const phrases = items.flatMap(answersOf).filter((a) => plain(a).includes(" ") && plain(a).length >= 8);
+  // Two-word answers under 15 characters ("Safe Practice") are ordinary wording and pass.
+  const phrases = items.flatMap(answersOf).filter((a) => plain(a).split(" ").length >= 3 || (plain(a).includes(" ") && plain(a).length >= 15));
   if (phrases.some((a) => containsPhrase(text, a) && !labels.some((l) => containsPhrase(l, a)))) return true;
   // One-word answers only count in the form "item 2 is True" or "1. B".
   const single = new Set(items.filter((i) => !i.open).flatMap(answersOf).map(plain).filter((a) => !a.includes(" ")));
