@@ -3,10 +3,11 @@
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync, appendFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { loadKey } from "./answer-key.mjs";
 import { db, assertOwned, parseArgs, isMain } from "./admin.mjs";
 import { maxAfterReturns } from "./cap.mjs";
 import { readPull } from "./copy-check.mjs";
-import { checkEntry, secondLook } from "./grade-rules.mjs";
+import { checkEntry, overrideOf, recountMissing, secondLook } from "./grade-rules.mjs";
 import { touchStudentSubs } from "./touch.mjs";
 
 const PREVIEW_MS = 24 * 60 * 60 * 1000;
@@ -33,18 +34,22 @@ export async function publishGrades({ assignment, gradesFile, minConfidence = 0.
   if (a.type === "material" || a.allowedFileTypes === "quiz") throw new Error("Not a gradable (non-quiz) assignment.");
 
   const pull = readPull(dir, assignment);
+  const key = loadKey(assignment);
   const previewFile = join(dir, "preview.json");
   const receipt = { assignmentId: assignment, hash: createHash("sha256").update(text).digest("hex"), minConfidence };
   if (!dryRun) assertPreviewed(previewFile, receipt, now);
 
   const stamp = new Date().toISOString().replace(/[:.]/g, "-");
   const auditFile = join(dir, `audit-${stamp}.jsonl`);
-  const summary = { published: [], returned: [], skipped: [], errors: [], secondLook: [], auditFile: dryRun ? null : auditFile };
+  const summary = { published: [], returned: [], skipped: [], errors: [], secondLook: [], overrides: [], answerKey: !!key, auditFile: dryRun ? null : auditFile };
+  const look = (g, cap) => secondLook(g, { cap, flagged: pull.flagged.has(g.submissionId), photos: pull.photos.get(g.submissionId), medianPhotos: pull.medianPhotos });
   const note = (g, cap) => {
-    const id = g.submissionId;
-    const why = secondLook(g, { cap, flagged: pull.flagged.has(id), photos: pull.photos.get(id), medianPhotos: pull.medianPhotos });
-    if (why.length) summary.secondLook.push({ submissionId: id, why: why.join("; "), recount: g.recount ? `${g.recount.done}/${g.recount.total}` : "not recorded" });
+    const why = look(g, cap);
+    if (why.length) summary.secondLook.push({ submissionId: g.submissionId, why: why.join("; "), recount: g.recount === undefined ? "MISSING" : "recorded" });
+    const override = overrideOf(g, { cap, key });
+    if (override) summary.overrides.push({ submissionId: g.submissionId, ...override });
   };
+  const changed = (s, seen) => !seen || JSON.stringify(seen.submittedAt) !== JSON.stringify(s.submittedAt || null) || seen.returnCount !== (Number(s.returnCount) || 0);
 
   for (const g of grades) {
     const id = g.submissionId;
@@ -66,8 +71,13 @@ export async function publishGrades({ assignment, gradesFile, minConfidence = 0.
         if (s.assignmentId !== assignment) return { error: "submission belongs to a different assignment" };
         if (s.status !== "pending") return { skip: `status is ${s.status}, not pending` };
         const cap = maxAfterReturns(a.totalPoints, s.returnCount);
-        const check = checkEntry({ ...g, action }, { cap, totalPoints: a.totalPoints, studentName: s.studentName, flagged: pull.flagged.has(id), minConfidence });
+        // The grade was counted from the pulled photos: never apply it to anything newer.
+        if (changed(s, pull.versions.get(id))) return { error: "changed since it was pulled, pull again", cap };
+        const entry = { ...g, action };
+        const check = checkEntry(entry, { cap, totalPoints: a.totalPoints, studentName: s.studentName, flagged: pull.flagged.has(id), minConfidence, key });
         if (check.error || check.skip) return { ...check, cap };
+        const missing = !dryRun && recountMissing(entry, look(entry, cap));
+        if (missing) return { error: missing, cap };
         // Only these fields are ever written: counts, correctness and notes stay local.
         const next = action === "publish"
           ? { finalGrade: { score: g.score, feedback: g.feedback.trim() }, status: "published", publishedAt: Date.now() }
@@ -130,6 +140,8 @@ if (isMain(import.meta.url)) {
     if (r.returned.length) { console.log(dry ? "Would return (no penalty):" : "Returned (no penalty):"); console.table(r.returned); }
     if (r.skipped.length) { console.log("Skipped:"); console.table(r.skipped); }
     if (r.errors.length) { console.log("Errors:"); console.table(r.errors); }
+    if (!r.answerKey) console.log("No saved answer key for this assignment: parts and wrong items are not checked against one.");
+    if (r.overrides.length) { console.log("Overrides (show the teacher each one with its reason):"); console.table(r.overrides); }
     if (r.secondLook.length) { console.log("Second look (recount from the photos before showing the teacher):"); console.table(r.secondLook); }
     console.log(`Summary: ${r.published.length} ${dry ? "would publish" : "published"}, ${r.returned.length} ${dry ? "would return" : "returned"}, ${r.skipped.length} skipped, ${r.errors.length} errors.`);
     if (r.auditFile && (r.published.length || r.returned.length)) console.log(`Audit: ${r.auditFile}\nUndo: node tools/lms-agent/grade-undo.mjs --audit "${r.auditFile}"`);

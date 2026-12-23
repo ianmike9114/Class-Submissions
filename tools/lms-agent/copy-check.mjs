@@ -45,6 +45,7 @@ export function readPull(dir, assignment) {
   if (data.assignmentId !== assignment) throw new Error(`That folder was pulled for assignment ${data.assignmentId}, not ${assignment}.`);
   return {
     flags: data.flags,
+    versions: new Map(Object.entries(data.versions || {})),
     photos: new Map(Object.entries(data.photos)),
     medianPhotos: median(Object.values(data.photos)),
     flagged: new Set(data.flags.flatMap((f) => f.submissionIds)),

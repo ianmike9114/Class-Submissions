@@ -1,4 +1,5 @@
 // Pure grading rules shared by grade-publish and grade-report. No Firebase, no files.
+import { answersOf, containsPhrase, keyItems, plain } from "./answer-key.mjs";
 
 // The teacher's completion rule: 80% or more done = cap, below that share x cap rounded up.
 export function ruleScore(done, total, cap) {
@@ -33,6 +34,22 @@ function rubricProblem({ criteria, score }, { cap, totalPoints }) {
   return score === expected ? null : `score ${score} does not match the criteria (${sum(criteria, "score")}, cap ${cap})`;
 }
 
+// The saved key fixes the worksheet's parts, its item labels and how many items can be checked.
+function keyProblem({ parts, wrongItems, checked }, key, counted) {
+  if (counted && !(parts.length === key.parts.length && key.parts.every((k) => parts.some((p) => p.part === k.part && p.total === k.total)))) {
+    return `parts do not match the answer key: ${key.parts.map((k) => `"${k.part}" (${k.total})`).join(", ")}`;
+  }
+  const closed = keyItems(key).filter((i) => !i.open);
+  const unknown = (wrongItems || []).filter((w) => !closed.some((i) => i.label === w));
+  if (unknown.length) return `wrongItems not in the answer key (or open items): ${unknown.join(", ")}`;
+  if (checked > closed.length) return `checked ${checked} counts open items: the answer key has ${closed.length} checkable items`;
+  return null;
+}
+
+const rubricRecountProblem = ({ recount, score }, totalPoints) =>
+  recount === undefined || (Number.isFinite(recount?.score) && Math.abs(recount.score - score) <= Number(totalPoints) * 0.1)
+    ? null : "rubric recount must be {score} within 10% of totalPoints of the score: resolve it or skip";
+
 // Private numbers for the teacher's report. They never change the score.
 function privateProblem({ correct, checked, total, wrongItems, misconception }) {
   if (correct !== undefined || checked !== undefined) {
@@ -43,10 +60,61 @@ function privateProblem({ correct, checked, total, wrongItems, misconception }) 
   return null;
 }
 
+// "script" alone is a normal word in programming feedback; only the checking kind is refused.
 const AI_WORDS = [
   /\b(?:AI|A\.I\.)(?!\w)/,
-  /\b(?:artificial intelligence|chat ?bot|chatgpt|gpt|claude|algorithm|scripts?|scripted|confidence|automated|automatic(?:ally)?)\b/i,
+  /\b(?:artificial intelligence|chat ?bot|chatgpt|gpt|claude|confidence)\b/i,
+  /\b(?:grading|checking|marking|scoring) (?:script|algorithm|program|tool|bot)\b/i,
+  /\b(?:checked|graded|scored|marked|reviewed|read) (?:by (?:a |an |the )?(?:script|bot|program|computer)|automatically)\b/i,
+  /\b(?:automatically|computer[- ]) ?(?:checked|graded|scored|marked)\b/i,
+  /\bautomated (?:check|grad|scor|mark)/i,
+  /\bscript (?:gave|scored|graded|checked|marked|flagged|could not|cannot|couldn't|can't) (?!(?:an? )?(?:output|run|print))/i,
 ];
+
+// Phrases that hand over an answer, with or without a saved key.
+const GIVEAWAY = [
+  /\banswer key\b/i,
+  /\b(?:correct|right) answers?\s*(?:is|are|was|were|should|would|[:=])/i,
+  /\banswers?\s*(?:is|are|should be|[:=])\s*(?:["'“]|true\b|false\b|\d)/i,
+  /\b[Aa]nswers?\s*(?:is|are|should be|[:=])\s*[A-H]\b(?!\s+[a-z])/,
+  /\bshould (?:be|have answered) ["'“]?(?:true|false)\b/i,
+];
+
+function givesAway(text, key, parts) {
+  if (GIVEAWAY.some((re) => re.test(text))) return true;
+  if (!key) return false;
+  const items = keyItems(key);
+  const labels = [...parts, ...key.parts].map((p) => p.part);
+  const phrases = items.flatMap(answersOf).filter((a) => plain(a).includes(" ") && plain(a).length >= 8);
+  if (phrases.some((a) => containsPhrase(text, a) && !labels.some((l) => containsPhrase(l, a)))) return true;
+  // One-word answers only count in the form "item 2 is True" or "1. B".
+  const single = new Set(items.filter((i) => !i.open).flatMap(answersOf).map(plain).filter((a) => !a.includes(" ")));
+  const told = [
+    ...text.matchAll(/(?:\b(?:items?|numbers?|nos?\.)\s*|#)[\w-]*\d\s*(?:is|are|=|:|should be|should have been)\s*["'“]?([\p{L}\p{N}]+)/giu),
+    ...text.matchAll(/(?<![\w-])\d{1,2}\s*[.)]\s*([A-H]|True|False)(?=\s*(?:[,;.]|$))/g),
+  ];
+  return told.some((m) => single.has(plain(m[1])));
+}
+
+// Names that are also everyday words are refused only when they address the student.
+const ORDINARY_NAMES = new Set(["may", "one", "grace", "will", "mark", "joy", "hope", "faith", "page", "art", "king", "rose", "love", "angel", "sunny", "price", "young", "rich", "star", "long", "best", "bill"]);
+
+function usesName(text, studentName) {
+  const names = words(studentName).filter((w) => !NAME_PARTICLES.has(w.toLowerCase()));
+  const any = names.join("|");
+  if (names.length > 1 && new RegExp(`(?<!\\p{L})(${any})[\\s,-]+(${any})(?!\\p{L})`, "iu").test(text)) return true;
+  return names.some((w) => {
+    if (!ORDINARY_NAMES.has(w.toLowerCase())) return hasWord(text, w);
+    const name = `(?:${w[0].toUpperCase()}${w.slice(1).toLowerCase()}|${w.toUpperCase()})`;
+    const end = "(?=\\s*(?:[,.!?:;]|$))";
+    return [
+      `(?:[Gg]ood (?:work|job)|[Gg]reat (?:work|job)|[Nn]ice (?:work|job)|[Ww]ell done|[Kk]eep it up|[Hh]i|[Hh]ello|[Dd]ear|[Tt]hank you|[Tt]hanks),?\\s+${name}${end}`,
+      `(?:^|[.!?]\\s+)${name},`,
+      `,\\s*${name}(?=\\s*(?:[.!?]|$))`,
+      `(?<!\\p{L})${name}['’]s(?!\\p{L})`,
+    ].some((re) => new RegExp(re, "u").test(text));
+  });
+}
 const NAME_PARTICLES = new Set(["del", "dela", "delos", "san", "santa", "sta", "sto", "los", "las", "jr", "sr", "iii"]);
 const GENERIC_LABEL_WORDS = new Set(["part", "parts", "item", "items", "page", "section", "the", "and", "for"]);
 const NUMBERED = /(?:\b(?:[Ii]tems?|[Pp]arts?|[Pp]ages?|[Nn]umbers?|[Nn]os?\.|ITEMS?|PARTS?|PAGES?))\s*(?:\d+|[IVX]+\b|[A-H]\b)|#\s*\d+/;
@@ -55,11 +123,12 @@ const words = (s) => String(s || "").split(/[^\p{L}]+/u).filter((w) => w.length 
 const hasWord = (text, w) => new RegExp(`(?<!\\p{L})${w}(?!\\p{L})`, "iu").test(text);
 
 // Why this student-facing text must not be sent, or null.
-export function feedbackProblem(feedback, { studentName = "", partial = false, parts = [] } = {}) {
+export function feedbackProblem(feedback, { studentName = "", partial = false, parts = [], key = null } = {}) {
   const text = String(feedback).trim();
   if (text.length > 300) return `feedback is ${text.length} characters, the limit is 300`;
   if (AI_WORDS.some((re) => re.test(text))) return "feedback must not mention AI, scripts or confidence";
-  if (words(studentName).some((w) => !NAME_PARTICLES.has(w.toLowerCase()) && hasWord(text, w))) return "feedback must not use the student's name";
+  if (usesName(text, studentName)) return "feedback must not use the student's name";
+  if (givesAway(text, key, parts)) return "feedback gives away an answer: say what to redo, not what the answer is";
   if (!partial || NUMBERED.test(text)) return null;
   const unfinished = parts.filter((p) => p.done < p.total);
   const lowest = Math.min(...unfinished.map((p) => p.done / p.total));
@@ -71,7 +140,7 @@ export function feedbackProblem(feedback, { studentName = "", partial = false, p
 const isRubric = (entry) => entry.basis === "rubric";
 
 // Decide one publish/return entry: { skip }, { error } or { score, computed }.
-export function checkEntry(entry, { cap, totalPoints, studentName, flagged = false, minConfidence = 0.7 }) {
+export function checkEntry(entry, { cap, totalPoints, studentName, flagged = false, minConfidence = 0.7, key = null }) {
   const publish = entry.action !== "return";
   const { score } = entry;
   if (publish && !Number.isFinite(score)) return { error: "score is not a finite number" };
@@ -86,7 +155,8 @@ export function checkEntry(entry, { cap, totalPoints, studentName, flagged = fal
     if (score <= 0 || score > cap) return { error: `score ${score} outside the allowed range (above 0, up to ${cap})` };
     if (entry.basis !== undefined && !["completion", "rubric"].includes(entry.basis)) return { error: `unknown basis "${entry.basis}"` };
     if (isRubric(entry)) {
-      const problem = rubricProblem(entry, { cap, totalPoints });
+      if (key && !isText(entry.overrideReason)) return { error: "this assignment has an answer key: count the items, or give overrideReason for rubric scoring" };
+      const problem = rubricProblem(entry, { cap, totalPoints }) || rubricRecountProblem(entry, totalPoints);
       if (problem) return { error: problem };
       computed = score;
       parts = entry.criteria.map((c) => ({ part: c.name, done: c.score, total: c.max }));
@@ -98,7 +168,8 @@ export function checkEntry(entry, { cap, totalPoints, studentName, flagged = fal
       parts = entry.parts;
     }
   }
-  const problem = privateProblem(entry) || feedbackProblem(entry.feedback, { studentName, partial: publish && score < cap, parts });
+  const problem = privateProblem(entry) || (key && keyProblem(entry, key, publish && !isRubric(entry)))
+    || feedbackProblem(entry.feedback, { studentName, partial: publish && score < cap, parts, key });
   return problem ? { error: problem } : { score, computed };
 }
 
@@ -120,4 +191,19 @@ export function secondLook(entry, { cap, flagged = false, photos = 0, medianPhot
   if (entry.overrideReason || (counted && score !== ruleScore(done, total, cap))) why.push("score override");
   if (score === cap && photos > 0 && photos < medianPhotos) why.push("full score with fewer photos than the class median");
   return why;
+}
+
+// An entry on the second-look list must be recounted before a real publish.
+export function recountMissing(entry, why) {
+  if (!why.length || entry.action === "skip") return null;
+  const done = entry.action === "return" ? entry.recount === true : entry.recount !== undefined;
+  return done ? null : `on the second-look list (${why.join("; ")}): record recount before publishing`;
+}
+
+// What an entry overrides, for the teacher to see, or null.
+export function overrideOf(entry, { cap, key = null }) {
+  if (!isText(entry.overrideReason) || entry.action === "skip") return null;
+  const what = !isRubric(entry) ? `score ${entry.score}, the rule gives ${ruleScore(entry.done, entry.total, cap)}`
+    : key ? "rubric used although an answer key exists" : "rubric score with a note";
+  return { what, reason: entry.overrideReason };
 }

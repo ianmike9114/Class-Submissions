@@ -1,17 +1,18 @@
 // Plain HTML report for the teacher, built from the pulled folder. Local files only.
-//   node tools/lms-agent/grade-report.mjs --assignment <id> --grades <file> [--answer-key module|agent]
+//   node tools/lms-agent/grade-report.mjs --assignment <id> --grades <file>
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { loadKey } from "./answer-key.mjs";
 import { parseArgs, isMain } from "./cli.mjs";
 import { FLAG_TEXT, readPull } from "./copy-check.mjs";
-import { checkEntry, secondLook } from "./grade-rules.mjs";
+import { checkEntry, overrideOf, recountMissing, secondLook } from "./grade-rules.mjs";
 
 const REPO = fileURLToPath(new URL("../..", import.meta.url));
 const OUT = join("tools", "lms-agent", "out") + sep;
-const ANSWER_KEY = {
-  module: "Answers were checked against the module's answer key.",
-  agent: "No module answer key was used: the checker worked out the answers itself and left out items it was not sure of. Please spot-check.",
+const KEY_NOTE = {
+  saved: "Answers were checked against the module's saved answer key.",
+  none: "No saved answer key for this assignment: the checker used its own reading of the answers and left out items it was not sure of. Please spot-check.",
 };
 
 const ESC = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
@@ -21,19 +22,19 @@ const table = (head, rows) => rows.length
   ? `<table><tr>${head.map((h) => `<th>${h}</th>`).join("")}</tr>${rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</table>`
   : "<p>None.</p>";
 
-export function writeReport({ assignment, gradesFile, answerKey = "agent" }) {
+export function writeReport({ assignment, gradesFile }) {
   const file = resolve(gradesFile);
   const dir = dirname(file);
   const rel = relative(REPO, dir);
   if (!rel.startsWith("..") && !isAbsolute(rel) && !(rel + sep).startsWith(OUT)) {
     throw new Error("The report holds student names: inside the repo it may only go under tools/lms-agent/out/.");
   }
-  if (!ANSWER_KEY[answerKey]) throw new Error("--answer-key must be module or agent.");
   const info = readJson(join(dir, "assignment.json"));
   if (info.id !== assignment) throw new Error(`That folder holds assignment ${info.id}, not ${assignment}.`);
   const pull = readPull(dir, assignment);
+  const key = loadKey(assignment);
 
-  const done = [], notPublished = [], second = [];
+  const done = [], notPublished = [], second = [], overrides = [];
   const names = new Map();
   const nameOf = (id) => {
     if (!names.has(id)) {
@@ -50,10 +51,12 @@ export function writeReport({ assignment, gradesFile, answerKey = "agent" }) {
     const meta = names.get(id);
     const flagged = pull.flagged.has(id);
     const why = secondLook(g, { cap: meta?.cap, flagged, photos: pull.photos.get(id), medianPhotos: pull.medianPhotos });
-    if (why.length) second.push([name, why.join("; ") + (g.recount ? ` (recounted ${g.recount.done}/${g.recount.total})` : "")]);
+    if (why.length) second.push([name, why.join("; ") + (recountMissing(g, why) ? " (recount missing)" : "")]);
+    const override = overrideOf(g, { cap: meta?.cap, key });
+    if (override) overrides.push([name, override.what, override.reason]);
     if (g.action === "skip" || g.skipReason) { notPublished.push([name, g.reason || g.skipReason || "no reason given"]); continue; }
     if (!meta || !pull.photos.has(id)) { notPublished.push([name, "not in the last pull"]); continue; }
-    const r = checkEntry(g, { cap: meta.cap, totalPoints: meta.totalPoints, studentName: meta.studentName, flagged });
+    const r = checkEntry(g, { cap: meta.cap, totalPoints: meta.totalPoints, studentName: meta.studentName, flagged, key });
     if (r.error || r.skip) { notPublished.push([name, r.error || r.skip]); continue; }
     done.push({ g, name, cap: meta.cap });
   }
@@ -63,7 +66,7 @@ export function writeReport({ assignment, gradesFile, answerKey = "agent" }) {
     g.action === "return" ? "-" : g.basis === "rubric" ? "rubric" : `${g.done}/${g.total}`,
     g.action === "return" ? "returned" : `${g.score}/${cap}`,
     g.checked ? `${g.correct}/${g.checked}` : "-",
-    [g.feedback, g.wrongItems?.length && `Wrong: ${g.wrongItems.join(", ")}.`, g.misconception, g.overrideReason && `Score changed: ${g.overrideReason}`].filter(Boolean).join(" "),
+    [g.feedback, g.wrongItems?.length && `Wrong: ${g.wrongItems.join(", ")}.`, g.misconception].filter(Boolean).join(" "),
   ]);
 
   const checked = done.filter(({ g }) => g.checked);
@@ -85,8 +88,9 @@ h2{font-size:1.1em;margin-top:24px}
 </style></head><body>
 <header><p><strong>Anonang National High School</strong></p><p>Anonang, San Fabian, Pangasinan</p></header>
 <h1>${esc(info.title)}</h1>
-<p>${ANSWER_KEY[answerKey]} Correct answers never change a score. This report is for the teacher only.</p>
+<p>${KEY_NOTE[key ? "saved" : "none"]} Correct answers never change a score. This report is for the teacher only.</p>
 <h2>Scores</h2>${table(["Student", "Done", "Score", "Correct", "What to fix"], rows)}
+<h2>Overrides</h2>${table(["Student", "What was changed", "Reason"], overrides)}
 <h2>Not published</h2>${table(["Student", "Reason"], notPublished)}
 <h2>Flags (questions to check, not conclusions)</h2>${table(["What was noticed", "Submissions"], flags)}
 <h2>Second look</h2>${table(["Student", "Why"], second)}
@@ -103,6 +107,6 @@ if (isMain(import.meta.url)) {
   const a = parseArgs();
   try {
     if (!a.assignment || !a.grades) throw new Error("--assignment and --grades are required.");
-    console.log(`Report: ${writeReport({ assignment: a.assignment, gradesFile: a.grades, answerKey: a["answer-key"] })}`);
+    console.log(`Report: ${writeReport({ assignment: a.assignment, gradesFile: a.grades })}`);
   } catch (e) { console.error(e.message); process.exit(1); }
 }
