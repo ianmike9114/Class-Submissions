@@ -158,3 +158,9 @@ describe("postLeak", () => {
     expect(postLeak({ instructions: "1. B 2. C 3. A" }, null, [])).toBeNull();
   });
 });
+
+describe("answer-key.example.json", () => {
+  it("is a valid key", () => {
+    expect(() => validateKey(JSON.parse(readFileSync("tools/lms-agent/answer-key.example.json", "utf8")))).not.toThrow();
+  });
+});

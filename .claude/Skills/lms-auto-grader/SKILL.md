@@ -35,7 +35,7 @@ Examples:
 - publish (max): "Complete. All parts answered."
 - publish (partial): "Part III items 4-5 and Part IV are missing, so the score is partial."
 
-The publish script refuses feedback that mentions AI, scripts or confidence, uses the student's name, is over 300 characters, or is a partial score that does not name what is missing (an item/part/page number, or a word from the least-finished part's label).
+The publish script refuses feedback that mentions AI, the grading script or confidence, gives away an answer (say what to redo, never what the answer is), addresses the student by name, is over 300 characters, or is a partial score that does not name what is missing (an item/part/page number, or a word from the least-finished part's label).
 
 ## Calibration (read every run)
 
@@ -65,7 +65,9 @@ Trigger: "check all" / "check every pending". Quality first, no scheduling.
 1. Check env `LMS_ADMIN_KEY` and `LMS_OWNER_EMAIL`. If missing, point to `tools/lms-agent/README.md` and stop.
 2. Find the assignment id if not given: `node tools/lms-agent/lms-list.mjs`, then `--section <sectionId>`. Confirm the title if more than one matches.
 3. **Pull:** `node tools/lms-agent/subs-pull.mjs --assignment <id> --out tools/lms-agent/out/<id>`. 0 pending: report and stop. Read the flags it prints (also in `flags.json`). Add `--compare-graded` only if he asks to compare with already-graded work (it downloads those photos).
-4. **Structure and answer key:** read `assignment.json`; list the Worksheet's parts and item counts (rule above). Use the module's answer key if it exists (the answer-key folder in `drive-layout.json`); otherwise work the answers out yourself and leave out any item you are not sure of.
+4. **Structure and answer key:** read `assignment.json`.
+   - `answerKey` is set: read the file at `answerKey.path`. Use its part names and totals EXACTLY in `parts`, its item labels in `wrongItems`, and never count `open` items in `checked`. It is private: nothing from it goes into feedback or any student-facing text.
+   - `answerKey` is null (older module): say so. List the parts and item counts from the Worksheet (rule above), use the Drive Answer Key if there is one (the answer-key folder in `drive-layout.json`), otherwise work the answers out yourself and leave out any item you are not sure of.
 5. **Count per part:** for each `<subId>/`, read `meta.json`, every photo listed in `meta.photos` (Read tool; other files may be from an older pull), and `work.txt`/`work.pdf`/`code.txt` if present. Note done/total for each part.
 6. **Correctness check:** for the items you are sure of, record `checked`, `correct`, `wrongItems` (item labels) and `misconception` (one short line).
 7. Write `tools/lms-agent/out/<id>/grades.json` (full example: `tools/lms-agent/grades.example.json`):
@@ -77,14 +79,18 @@ Trigger: "check all" / "check every pending". Quality first, no scheduling.
     { "submissionId": "...", "action": "skip", "reason": "photo too dark to read Part III" }]
    ```
    - `score` must equal the rule's score. To differ (teacher's change or a calibration lean) add `"overrideReason"`.
-   - Essay, code or project (only if he asks): `"basis": "rubric"` with `"criteria": [{ "name", "score", "max" }]` instead of done/total/parts. Max points add up to `totalPoints`; `score` is their sum, never above `cap`.
+   - Essay, code or project (only if he asks): `"basis": "rubric"` with `"criteria": [{ "name", "score", "max" }]` instead of done/total/parts. Max points add up to `totalPoints`; `score` is their sum, never above `cap`. If the assignment has an answer key, rubric scoring also needs `"overrideReason"`.
    - `confidence` = how sure you are the action is right; below 0.7 the script skips it.
-8. **Recount:** run the dry run:
+8. **Dry run, then recount:**
    `node tools/lms-agent/grade-publish.mjs --assignment <id> --grades tools/lms-agent/out/<id>/grades.json --dry-run`
-   For every entry in its "Second look" list, count again from the photos with fresh eyes, without looking at your first numbers, and add `"recount": { "done": n, "total": n }`. If it differs by more than one item, find out why and correct the entry, or `skip` it. Fix every "Errors" row.
-9. **Final dry run** (any edit to `grades.json` needs a new one), then the **report:**
-   `node tools/lms-agent/grade-report.mjs --assignment <id> --grades tools/lms-agent/out/<id>/grades.json --answer-key module` (or `agent` if you worked the answers out yourself).
-10. **Teacher's OK:** show him a table (student, action, done/total, score/cap, reason, feedback), the flags, and the path to `report.html`. WAIT for his go-ahead.
+   Fix every "Errors" row. Every entry in the "Second look" list MUST get a recount, or the real publish refuses it: count again from the photos with fresh eyes, without looking at your first numbers.
+   - Worksheet: `"recount": { "done": n, "total": n }` (more than one item apart = find out why, correct it, or `skip`).
+   - Rubric work: `"recount": { "score": n }` from a second scoring (more than 10% of totalPoints apart = resolve or `skip`).
+   - A `return`: `"recount": true` after looking again.
+   "changed since it was pulled" = the student resubmitted: go back to Step 3 for this assignment and count the new photos.
+9. **Final dry run** (any edit to `grades.json` needs a new one; no row may still say MISSING), then the **report:**
+   `node tools/lms-agent/grade-report.mjs --assignment <id> --grades tools/lms-agent/out/<id>/grades.json`
+10. **Teacher's OK:** show him a table (student, action, done/total, score/cap, reason, feedback), then every override with its reason as its own list, the flags, and the path to `report.html`. WAIT for his go-ahead.
 11. **Publish:** the same command as Step 8 without `--dry-run`. It refuses if `grades.json` changed since the last dry run or the preview is over 24 hours old.
 12. End with: published (max / partial) / skipped (reasons) / errors counts, flagged students, the audit file path, and
     `node tools/lms-agent/grade-undo.mjs --audit "<audit file>"`. Skipped students stay pending in his review list.
