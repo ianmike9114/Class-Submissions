@@ -17,7 +17,7 @@ export default defineConfig({
   testDir: "tests/e2e",
   // flows.spec.js needs the Firebase emulators - run it via
   // `npm run e2e:flows` (playwright.flows.config.js), not the plain smoke run.
-  testIgnore: ["**/flows.spec.js"],
+  testIgnore: ["**/flows.spec.js", "**/private-data.spec.js"],
   timeout: 30000,
   fullyParallel: true,
   // The login smoke loads Google's third-party sign-in widget, which can throw

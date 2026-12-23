@@ -6,7 +6,7 @@ import base from "./playwright.config.js";
 export default {
   ...base,
   testIgnore: [],
-  testMatch: ["**/flows.spec.js"],
+  testMatch: ["**/flows.spec.js", "**/private-data.spec.js"],
   workers: 1,
   fullyParallel: false,
   projects: base.projects.filter((p) => p.name === "chromium"),
