@@ -3,8 +3,10 @@
 // functions are lifted out of the source and run with stubbed helpers.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
-import { esc, escAttr } from "../../js/shared.js";
-import { penaltyNote } from "../../js/grading.js";
+import { parseAst } from "rollup/parseAst";
+import { esc, escAttr, isHttpUrl } from "../../js/shared.js";
+import { penaltyNote, maxAfterReturns, RETURN_PENALTY } from "../../js/grading.js";
+import { toEmbedUrl, toDownloadUrl, embedBlockFor, extractFirstEmbeddableUrl } from "../../js/embed.js";
 
 const src = (f) => readFileSync(new URL(`../../js/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 // A top-level function, from its declaration to the closing brace at column 0.
@@ -105,5 +107,208 @@ describe("submission ids", () => {
 describe("Edit name on a submission", () => {
   it("puts the student-written name into the box as text", () => {
     expect(src("teacher.js")).not.toMatch(/value="\$\{current\}"/);
+  });
+});
+
+// ---------- text typed by teachers ----------
+const TITLE = `The <table> tag`;
+const ATTACK = `<img src=x onerror=alert(1)>`;
+const HOSTILE = [TITLE, ATTACK];
+
+const CHILD_KEYS = (n) => Object.values(n).flatMap((v) => (Array.isArray(v) ? v : [v])).filter((v) => v && typeof v.type === "string");
+function find(node, test, out = []) {
+  if (test(node)) out.push(node);
+  CHILD_KEYS(node).forEach((c) => find(c, test, out));
+  return out;
+}
+const parsed = (file) => ({ code: src(file), ast: parseAst(src(file)) });
+const fnNode = (ast, name) => find(ast, (n) => n.type === "FunctionDeclaration" && n.id.name === name)[0];
+const run = (code, node, scope) =>
+  new Function(...Object.keys(scope), `return (${code.slice(node.start, node.end)});`)(...Object.values(scope));
+// The templates a function assigns to <target>.innerHTML, in source order.
+const templates = (ast, code, fn, target) => find(fnNode(ast, fn), (n) =>
+  n.type === "AssignmentExpression" && code.slice(n.left.start, n.left.end) === `${target}.innerHTML`)
+  .map((n) => n.right).filter((n) => n.type === "TemplateLiteral");
+const constInit = (ast, fn, name) => find(fnNode(ast, fn), (n) => n.type === "VariableDeclarator" && n.id.name === name)[0].init;
+
+function expectText(html, raw) {
+  expect(html).not.toContain(raw);
+  expect(html).toContain(esc(raw));
+}
+
+describe.each(HOSTILE)("teacher-typed %s", (evil) => {
+  const assignment = { title: evil, dueDate: evil, allowedFileTypes: "document", totalPoints: 10, sectionId: "c" };
+
+  it("is text on the student's assignment cards", () => {
+    const { code, ast } = parsed("student.js");
+    const cards = templates(ast, code, "loadEverything", "row");
+    expect(cards).toHaveLength(3);
+    const scope = {
+      a: assignment, aDoc: { id: "a1" }, s: { status: "pending" }, esc, isDone: false, isNew: false,
+      instructionsText: () => "", materialBlock: () => "", uploadFolderBlock: "", instructionsFileBlock: "",
+      isPastDue: () => false, renderQuizIntro: () => "", renderSubmitForm: () => "", renderSubmittedWork: () => "",
+      actionsBlock: "", oldGradeLine: "", statusLabel: "", penaltyNote, maxAfterReturns, RETURN_PENALTY,
+    };
+    cards.forEach((card) => expectText(run(code, card, scope), evil));
+  });
+
+  it("is text in the teacher's subject and section lists", () => {
+    const { code, ast } = parsed("teacher.js");
+    const subject = templates(ast, code, "loadSubjects", "row")[0];
+    const html = run(code, subject, { d: { id: "s1" }, s: { name: evil, gradeLevel: evil, schoolYear: evil, term: evil }, escAttr });
+    expectText(html, evil);
+    const section = templates(ast, code, "loadSections", "row")[0];
+    expectText(run(code, section, { d: { id: "c1" }, s: { sectionName: evil, joinCode: evil }, escAttr }), evil);
+  });
+
+  it("is text in the teacher's assignment list", () => {
+    const { code, ast } = parsed("teacher.js");
+    const rowHtml = run(code, constInit(ast, "loadAssignments", "rowHtml"),
+      { toPrintUrl: () => null, quizSizeLabel: () => "", escAttr, isHttpUrl });
+    const html = rowHtml({ id: "a1", data: () => ({ ...assignment, instructions: evil }) });
+    expectText(html, evil);
+  });
+
+  it("is text in the teacher's bell and missing-work overview", () => {
+    const box = { innerHTML: "", querySelectorAll: () => [] };
+    const row = { subjectId: "s", sectionId: "c", assignmentId: "a", title: evil, subjectName: evil, sectionName: evil, count: 1 };
+    lift("teacher.js", "renderNotifDropdown", {
+      lastNotifications: { submissions: [row], leaves: [row], redos: [row], joins: [{ ...row, students: [] }] },
+      el: () => box, escAttr, displayStudentName: (n) => n || "",
+    })();
+    expectText(box.innerHTML, evil);
+    const overview = lift("teacher.js", "renderNotRespondingOverview", { escAttr });
+    expectText(overview([{ subjectName: evil, sections: [{ sectionName: evil, rows: [], enrolledTotal: 0, expectedCount: 0, submittedCount: 0 }] }]), evil);
+  });
+});
+
+describe("links typed by a teacher", () => {
+  const BAD = `javascript:alert(1)//drive.google.com/file/d/abc/view`;
+
+  it("never become clickable on the student page unless they are http(s)", () => {
+    const { code, ast } = parsed("student.js");
+    const block = run(code, constInit(ast, "loadEverything", "uploadFolderBlock"),
+      { a: { uploadFolderLink: BAD }, esc, isHttpUrl, openInChromeButton: () => "" });
+    expect(block).not.toContain("javascript:");
+    const materialBlock = lift("student.js", "materialBlock", {
+      esc, isHttpUrl, toEmbedUrl, toDownloadUrl, embedBlockFor, extractFirstEmbeddableUrl,
+      usesIosFileCard: () => false, openInChromeButton: () => "",
+    });
+    expect(materialBlock({ instructionsLink: BAD })).not.toContain("javascript:");
+    expect(materialBlock({ instructionsLink: `https://drive.google.com/file/d/a"onmouseover="x/view` }))
+      .not.toContain(`"onmouseover="x`);
+  });
+
+  it("never become clickable in the teacher's assignment list unless they are http(s)", () => {
+    const { code, ast } = parsed("teacher.js");
+    const rowHtml = run(code, constInit(ast, "loadAssignments", "rowHtml"),
+      { toPrintUrl: () => null, quizSizeLabel: () => "", escAttr, isHttpUrl });
+    const html = rowHtml({ id: "a1", data: () => ({ title: "t", instructionsLink: BAD, uploadFolderLink: BAD }) });
+    expect(html).not.toContain("javascript:");
+  });
+});
+
+// Guard: walk every HTML template (and innerHTML / insertAdjacentHTML value),
+// follow what can end up in the output, and fail on a typed field that did not
+// go through esc()/escAttr(). Text used elsewhere (textContent, alert, file
+// names, copied messages) is never reached, so it needs no entry here.
+const FIELDS = new Set(["title", "subjectName", "sectionName", "teacherName", "name", "listName", "matchedExisting",
+  "lesson", "gradeLevel", "schoolYear", "term", "dueDate", "instructions", "allowedFileTypes", "joinCode",
+  "link", "demoLink", "instructionsLink", "uploadFolderLink", "rubricReferenceLink", "photoURL",
+  "studentName", "studentEmail", "email", "teacher", "section", "subject"]);
+// Bare variables (mostly parameters) that carry those values.
+const NAMES = new Set(["name", "title", "subjectName", "sectionName", "lesson", "email", "assignmentTitle", "defaultDescription", "src", "url"]);
+const PASS_THROUGH = new Set(["displayStudentName", "shortDate", "joinLinkFor", "String", "draftReportDescription"]);
+// Reviewed exceptions, by exact source text. Add one only with a reason.
+const ALLOWED = new Set([]);
+
+function rawFields(file, code = src(file)) {
+  const ast = parseAst(code);
+  const text = (n) => code.slice(n.start, n.end);
+  const bad = new Set();
+  const isFunction = (n) => /Function/.test(n.type);
+  // Each name's values, per enclosing function (const x = ..., x += ..., x.push(...)).
+  const scopes = [];
+  (function collect(n, chain) {
+    const next = isFunction(n) ? [...chain, new Map()] : chain;
+    const add = (id, value) => {
+      const m = next[next.length - 1];
+      m.set(id, [...(m.get(id) || []), value]);
+    };
+    if (n.type === "VariableDeclarator" && n.id.type === "Identifier" && n.init) add(n.id.name, n.init);
+    if (n.type === "AssignmentExpression" && n.left.type === "Identifier") add(n.left.name, n.right);
+    if (n.type === "CallExpression" && n.callee.property?.name === "push" && n.callee.object.type === "Identifier") {
+      n.arguments.forEach((v) => add(n.callee.object.name, v));
+    }
+    const roots = [];
+    if (n.type === "TemplateLiteral" && n.quasis.some((q) => /<\/?[a-zA-Z]|="/.test(q.value.raw))) roots.push(...n.expressions);
+    if (n.type === "AssignmentExpression" && /\.(inner|outer)HTML$/.test(text(n.left))) roots.push(n.right);
+    if (n.type === "CallExpression" && /insertAdjacentHTML$/.test(text(n.callee))) roots.push(n.arguments[1]);
+    roots.forEach((r) => scopes.push([r, next]));
+    CHILD_KEYS(n).forEach((c) => collect(c, next));
+  })(ast, [new Map()]);
+
+  const report = (n) => {
+    const line = code.slice(0, n.start).split("\n").length;
+    if (!ALLOWED.has(text(n))) bad.add(`${file}:${line} ${text(n)}`);
+  };
+  function check(n, chain, seen) {
+    if (!n) return;
+    const go = (m, c = chain) => check(m, c, seen);
+    switch (n.type) {
+      case "TemplateLiteral": n.expressions.forEach((e) => go(e)); break;
+      case "ConditionalExpression": go(n.consequent); go(n.alternate); break;
+      case "LogicalExpression": if (n.operator !== "&&") go(n.left); go(n.right); break;
+      case "BinaryExpression": if (n.operator === "+") { go(n.left); go(n.right); } break;
+      case "ArrayExpression": n.elements.forEach((e) => go(e)); break;
+      case "AwaitExpression": go(n.argument); break;
+      case "MemberExpression": if (!n.computed && FIELDS.has(n.property.name)) report(n); break;
+      case "ArrowFunctionExpression":
+      case "FunctionExpression":
+        if (n.body.type !== "BlockStatement") go(n.body);
+        else find(n.body, (m) => m.type === "ReturnStatement").forEach((r) => go(r.argument));
+        break;
+      case "CallExpression": {
+        const callee = text(n.callee);
+        if (callee === "esc" || callee === "escAttr") break;
+        if (PASS_THROUGH.has(callee)) n.arguments.forEach((a) => go(a));
+        else if (/\.(map|flatMap)$/.test(callee)) go(n.arguments[0]);
+        else if (/\.(join|filter|trim|toUpperCase|replace|slice|sort)$/.test(callee)) go(n.callee.object);
+        else if (/^section(Map|Names)\.get$/.test(callee)) report(n);
+        else if (callee === "embedBlockFor") find(n, (m) => m.type === "Property" && m.key.name === "label").forEach((p) => go(p.value));
+        break;
+      }
+      case "Identifier": {
+        const at = chain.findLastIndex((m) => m.has(n.name));
+        if (at >= 0) {
+          for (const value of chain[at].get(n.name)) {
+            if (seen.has(value)) continue;
+            seen.add(value);
+            check(value, chain.slice(0, at + 1), seen);
+          }
+        } else if (NAMES.has(n.name)) report(n);
+        break;
+      }
+    }
+  }
+  scopes.forEach(([root, chain]) => check(root, chain, new Set()));
+  return [...bad];
+}
+
+describe("no typed field goes into markup unescaped", () => {
+  it("the guard catches a raw field, also through a variable, a list or a ternary", () => {
+    const bad = rawFields("x.js", `function f(a, d) {
+      const rows = [];
+      rows.push(a.lesson);
+      list.innerHTML = rows.join("");
+      const meta = [a.dueDate ? \`Due \${a.dueDate}\` : ""].join("");
+      box.innerHTML = \`<b>\${a.title || "-"}</b><i>\${meta}</i><u>\${esc(a.name)}</u>\${d.id}\`;
+      note.textContent = \`\${a.sectionName}\`;
+    }`);
+    expect(bad.map((b) => b.split(" ")[1]).sort()).toEqual(["a.dueDate", "a.lesson", "a.title"]);
+  });
+
+  it.each(["student.js", "teacher.js"])("%s", (file) => {
+    expect(rawFields(file)).toEqual([]);
   });
 });
