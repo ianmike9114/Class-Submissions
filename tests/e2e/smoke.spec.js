@@ -85,3 +85,16 @@ test("teacher header dropdowns are positioned against the window", async ({ page
     expect(box, id).toEqual({ left: 100, top: 200 });
   }
 });
+
+test("login checkbox shows an outline when reached with the keyboard", async ({ page }) => {
+  await page.goto("/index.html");
+  const box = page.locator("#remember-device");
+  await expect(box).toBeVisible({ timeout: 10000 });
+  for (let i = 0; i < 15; i++) {
+    await page.keyboard.press("Tab");
+    if (await box.evaluate((el) => el === document.activeElement)) break;
+  }
+  await expect(box).toBeFocused();
+  await expect(box).toHaveCSS("outline-style", "solid");
+  await expect(box).toHaveCSS("outline-width", "2px");
+});

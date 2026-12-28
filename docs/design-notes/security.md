@@ -29,6 +29,13 @@ when needed. Read before editing this area; add new notes for this area here.
   assignments; records not moved yet still work until `tools/lms-agent/move-private-data.mjs` runs.
 - Section and assignment titles and instructions are readable by signed-in users by design.
 
+## What the pages and the hosts guarantee
+
+- Typed values and stored numbers are escaped before they go into HTML, and only `http(s)` links are
+  clickable (guard test: `tests/unit/html-escaping.test.js`).
+- Internal files are kept off both hosted copies by `.vercelignore` and `_config.yml`. A new public
+  folder must be added to the public list in `tests/unit/public-files.test.js`.
+
 ## Headers (`vercel.json`)
 
 `X-Content-Type-Options`, `Referrer-Policy`, `Strict-Transport-Security`, `X-Frame-Options:

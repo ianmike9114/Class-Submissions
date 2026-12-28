@@ -29,7 +29,7 @@
       if (t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark"); })();
   </script>
   <script src="js/theme.js?v=1" defer></script>
-  <link rel="stylesheet" href="css/style.css?v=67" />
+  <link rel="stylesheet" href="css/style.css?v=68" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#ffffff" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -50,7 +50,7 @@
         <button id="toggle-settings">&#9881; Settings</button>
       </nav>
       <div class="sidebar-foot">
-        <select id="view-as-picker" class="hidden"></select>
+        <select id="view-as-picker" aria-label="View as another teacher" class="hidden"></select>
         <div class="sidebar-account">
           <span id="teacher-email" class="hdr-avatar" title=""></span>
           <span id="account-name" class="hdr-account"></span>
@@ -66,14 +66,14 @@
         <button class="topbar-menu" id="sidebar-toggle" aria-label="Menu">&#9776;</button>
         <h1>Teacher Dashboard</h1>
         <div class="hdr-search">
-          <input id="global-student-search" placeholder="Search subjects, sections, assignments, students..." autocomplete="off" />
+          <input id="global-student-search" aria-label="Search subjects, sections, assignments and students" placeholder="Search subjects, sections, assignments, students..." autocomplete="off" />
           <div id="global-search-results" class="notif-dropdown hidden"></div>
         </div>
         <div class="topbar-actions">
           <button class="secondary theme-toggle" type="button" data-theme-toggle aria-label="Dark mode" title="Light / dark"><svg class="theme-icon-moon" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg><svg class="theme-icon-sun" aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
           <button class="secondary" id="refresh-data" aria-label="Refresh" title="Reload the current view with fresh data">&#8635;</button>
           <div style="position:relative; display:inline-block;">
-            <button class="secondary" id="notif-bell" aria-label="Notifications">&#128276;<span id="notif-count" class="notif-badge hidden">0</span></button>
+            <button class="secondary" id="notif-bell" aria-label="Notifications"><span aria-hidden="true">&#128276;</span><span id="notif-count" class="notif-badge hidden" aria-hidden="true">0</span></button>
             <div id="notif-dropdown" class="notif-dropdown hidden"></div>
           </div>
           <div style="position:relative; display:inline-block;">
@@ -88,17 +88,19 @@
       <h2>General Settings</h2>
       <form id="settings-form">
         <div id="gemini-settings-section" class="hidden">
-          <label>Groq API key (recommended - drafts quizzes and code examples)</label>
+          <label for="groq-key">Groq API key (recommended - drafts quizzes and code examples)</label>
           <input id="groq-key" type="password" placeholder="Paste your key from console.groq.com/keys" />
           <p class="muted">Free, no credit card: sign in at console.groq.com with Gmail, open API Keys, then Create API Key.</p>
-          <label>Gemini API key (optional backup)</label>
+          <label for="gemini-key">Gemini API key (optional backup)</label>
           <input id="gemini-key" type="password" placeholder="Paste your key from aistudio.google.com/apikey" />
           <p class="muted">Used only if Groq is unavailable. Free key from aistudio.google.com/apikey (leave billing off so it stays free). Both keys are kept in this browser only - never saved to the repo or seen by students.</p>
         </div>
-        <label>Notify students by email on new assignment (EmailJS)</label>
-        <input id="emailjs-service-id" placeholder="Service ID" />
-        <input id="emailjs-template-id" placeholder="Template ID" />
-        <input id="emailjs-public-key" placeholder="Public key" />
+        <div role="group" aria-labelledby="emailjs-heading">
+          <div id="emailjs-heading" style="font-weight:500; font-size:0.875rem; margin-bottom:0.35rem;">Notify students by email on new assignment (EmailJS)</div>
+          <input id="emailjs-service-id" aria-label="EmailJS service ID" placeholder="Service ID" />
+          <input id="emailjs-template-id" aria-label="EmailJS template ID" placeholder="Template ID" />
+          <input id="emailjs-public-key" aria-label="EmailJS public key" placeholder="Public key" />
+        </div>
         <p class="muted">Free account at emailjs.com. Leave blank to skip notify prompts. Kept in this browser only - never saved to the repo or seen by students.</p>
         <button type="submit">Save settings</button>
       </form>
@@ -115,7 +117,7 @@
         <h2>Teacher accounts</h2>
         <p class="muted">Add a teacher's Gmail to give them their own isolated dashboard on this site. Removing one revokes access immediately - their existing classes are kept, not deleted.</p>
         <form id="add-teacher-form">
-          <label>Teacher's Gmail address</label>
+          <label for="add-teacher-email">Teacher's Gmail address</label>
           <input id="add-teacher-email" type="email" required placeholder="name@gmail.com" />
           <button type="submit">Add teacher</button>
         </form>
@@ -134,11 +136,11 @@
         <h2>&#128187; Code Examples</h2>
         <p class="muted">Draft a starter or worked program to hand to your students. Needs your free Groq (or Gemini) API key (add it in Settings). Runs from your browser using your own key - students never see it.</p>
         <form id="codegen-form">
-          <label>What should the example do?</label>
+          <label for="codegen-topic">What should the example do?</label>
           <textarea id="codegen-topic" rows="3" required placeholder="e.g. Sort an array of customer transaction amounts using bubble sort, then print them in order"></textarea>
-          <label>Language</label>
+          <label for="codegen-language">Language</label>
           <input id="codegen-language" value="Java" />
-          <label>Style</label>
+          <label for="codegen-style">Style</label>
           <select id="codegen-style">
             <option value="commented">Worked example, heavily commented (best for teaching)</option>
             <option value="solution">Complete worked solution</option>
@@ -162,7 +164,7 @@
         <strong>New quiz</strong>
         <p class="muted" style="margin-top:0.25rem;">Pick the class, then draft the questions with AI or type them yourself.</p>
         <div class="quiz-new-row">
-          <select id="quiz-new-section"></select>
+          <select id="quiz-new-section" aria-label="Class for the new quiz"></select>
           <button type="button" id="quiz-new-go">+ New quiz</button>
         </div>
       </div>
@@ -185,7 +187,7 @@
 
       <div class="card">
         <h3>All students</h3>
-        <input id="overview-student-search" placeholder="Search students by name, email, teacher, or section..." autocomplete="off" />
+        <input id="overview-student-search" aria-label="Search all students" placeholder="Search students by name, email, teacher, or section..." autocomplete="off" />
         <p id="overview-students-count" class="muted"></p>
         <div id="overview-students"></div>
       </div>
@@ -196,9 +198,9 @@
       <details class="card">
         <summary><strong>Add subject</strong></summary>
         <form id="add-subject-form" style="margin-top:0.75rem;">
-          <label>Subject name</label>
+          <label for="subject-name">Subject name</label>
           <input id="subject-name" required placeholder="e.g. Grade 12 Philosophy" />
-          <label>Grade level</label>
+          <label for="subject-grade">Grade level</label>
           <select id="subject-grade">
             <option value="Grade 7">Grade 7</option>
             <option value="Grade 8">Grade 8</option>
@@ -207,9 +209,9 @@
             <option value="Grade 11">Grade 11</option>
             <option value="Grade 12">Grade 12</option>
           </select>
-          <label>School Year</label>
+          <label for="subject-year">School Year</label>
           <input id="subject-year" required placeholder="e.g. 2026-2027" />
-          <label>Term</label>
+          <label for="subject-term">Term</label>
           <select id="subject-term">
             <option value="1">Term 1</option>
             <option value="2">Term 2</option>
@@ -225,7 +227,7 @@
         <div style="display:flex; flex-wrap:wrap; align-items:center; gap:0.5rem;">
           <strong>Current term:</strong>
           <span id="current-term-label" class="muted">not set</span>
-          <select id="term-filter" style="width:auto; margin-left:auto;">
+          <select id="term-filter" aria-label="Which terms to show" style="width:auto; margin-left:auto;">
             <option value="current">Showing current term</option>
             <option value="all">Showing all terms</option>
           </select>
@@ -243,11 +245,11 @@
           <summary class="muted">Set the current term</summary>
           <div style="display:flex; flex-wrap:wrap; gap:0.5rem; margin-top:0.5rem; align-items:flex-end;">
             <div>
-              <label>School Year</label>
+              <label for="current-term-year">School Year</label>
               <input id="current-term-year" placeholder="e.g. 2026-2027" />
             </div>
             <div>
-              <label>Term</label>
+              <label for="current-term-term">Term</label>
               <select id="current-term-term">
                 <option value="1">Term 1</option>
                 <option value="2">Term 2</option>
@@ -272,7 +274,7 @@
       <div class="card">
         <h3>Add section</h3>
         <form id="add-section-form">
-          <label>Section name</label>
+          <label for="section-name">Section name</label>
           <input id="section-name" required placeholder="e.g. Section A" />
           <button type="submit">Add section</button>
         </form>
@@ -299,9 +301,9 @@
       <details class="card">
         <summary><strong>New list (paste names + emails)</strong></summary>
         <div style="margin-top:0.75rem;">
-          <label>List name</label>
+          <label for="new-master-list-name">List name</label>
           <input id="new-master-list-name" placeholder="e.g. Grade 12 TVL-ICT" />
-          <label>Paste one student per line — "Name, email@gmail.com", or paste two columns (Name, Email) straight from a spreadsheet</label>
+          <label for="master-list-manual-paste">Paste one student per line — "Name, email@gmail.com", or paste two columns (Name, Email) straight from a spreadsheet</label>
           <textarea id="master-list-manual-paste" rows="6" placeholder="Alcaide, Led Jervis J., led@gmail.com"></textarea>
           <button type="button" id="master-list-add-manual">+ Add to list</button>
           <p id="master-list-message" class="muted"></p>
@@ -334,20 +336,20 @@
           <h3>Set Roster</h3>
           <p class="muted">Seeds the Records grid with your official student list, so students who haven't joined/submitted still show up (instead of being invisible). Nothing is uploaded anywhere.</p>
 
-          <label>Add names (one per line - you can paste straight from your Class Record, "Surname, First Name M.I." and all; MALE/FEMALE section labels are ignored automatically)</label>
+          <label for="roster-manual-names">Add names (one per line - you can paste straight from your Class Record, "Surname, First Name M.I." and all; MALE/FEMALE section labels are ignored automatically)</label>
           <textarea id="roster-manual-names" rows="4" placeholder="Alcaide, Led Jervis J.&#10;Aquino, Edgen Bhogs H."></textarea>
           <button type="button" class="secondary" id="roster-add-manual">+ Add to list</button>
 
           <details style="margin-top:0.75rem;">
             <summary class="muted" style="cursor:pointer;">Or upload your Class Record file instead</summary>
             <form id="roster-config-form" style="margin-top:0.5rem;">
-              <label>Your Class Record file</label>
+              <label for="roster-file">Your Class Record file</label>
               <input id="roster-file" type="file" accept=".xlsx" required />
-              <label>Sheet name (leave blank for the first sheet)</label>
+              <label for="roster-sheet">Sheet name (leave blank for the first sheet)</label>
               <input id="roster-sheet" placeholder="e.g. TERM1" />
-              <label>Column letter with student names</label>
+              <label for="roster-name-col">Column letter with student names</label>
               <input id="roster-name-col" required placeholder="e.g. B" />
-              <label>Row number where the first student's name is</label>
+              <label for="roster-start-row">Row number where the first student's name is</label>
               <input id="roster-start-row" type="number" required placeholder="e.g. 12" />
               <button type="submit">Load Names</button>
             </form>
@@ -368,7 +370,7 @@
           <p class="muted">Topics group your posts in the student's course outline, in the order below. Use the arrows to reorder.</p>
           <div id="topics-panel"></div>
           <form id="add-topic-form" style="display:flex; gap:0.5rem; margin-top:0.5rem;">
-            <input id="new-topic-name" placeholder="New topic, e.g. Lesson 1" style="flex:1; margin-bottom:0;" />
+            <input id="new-topic-name" aria-label="New topic name" placeholder="New topic, e.g. Lesson 1" style="flex:1; margin-bottom:0;" />
             <button type="submit" style="white-space:nowrap;">Add topic</button>
           </form>
         </div>
@@ -405,29 +407,29 @@
           <div class="assignment-only">
             <details id="bank-picker" class="not-quiz" style="margin:0.5rem 0;">
               <summary>&#128218; Use a ready activity (Budget of Work)</summary>
-              <label>Subject</label>
+              <label for="bank-subject">Subject</label>
               <select id="bank-subject">
                 <option value="">Choose...</option>
                 <option value="dotnet">Computer Programming (.NET Technology)</option>
               </select>
-              <label>Week</label>
+              <label for="bank-week">Week</label>
               <select id="bank-week" disabled></select>
-              <label>Activity</label>
+              <label for="bank-activity">Activity</label>
               <select id="bank-activity" disabled></select>
               <p class="muted" id="bank-competency"></p>
               <button type="button" class="secondary" id="bank-use" disabled>Fill in the form</button>
             </details>
           </div>
-          <label>Title</label>
+          <label for="assignment-title">Title</label>
           <input id="assignment-title" required placeholder="e.g. Performance Task 1" />
-          <label>Topic (groups this in the student's course outline)</label>
+          <label for="assignment-lesson">Topic (groups this in the student's course outline)</label>
           <div style="display:flex; gap:0.5rem; align-items:flex-start;">
             <select id="assignment-lesson" style="flex:1;"></select>
             <button type="button" class="secondary" id="assignment-lesson-add" title="Add a new topic" style="white-space:nowrap;">+ New</button>
           </div>
-          <label>Instructions (shown to students - paste the objective, output format/options, anything they need to know)</label>
+          <label for="assignment-instructions">Instructions (shown to students - paste the objective, output format/options, anything they need to know)</label>
           <textarea id="assignment-instructions" rows="4" placeholder="e.g. Explore a CSS-related career or business opportunity and present your findings. Output: 5-7 minute presentation (PowerPoint, Canva, Poster, or Infographic)."></textarea>
-          <label>Material / instructions file link (optional - a Drive-hosted PDF/doc, shared as "anyone with the link". Shows embedded to students, not just as a link.)</label>
+          <label for="assignment-instructions-link">Material / instructions file link (optional - a Drive-hosted PDF/doc, shared as "anyone with the link". Shows embedded to students, not just as a link.)</label>
           <input id="assignment-instructions-link" type="url" placeholder="https://drive.google.com/file/d/..." />
           <label class="qb-check" style="margin-top:0.4rem;"><input type="checkbox" id="assignment-allow-download" checked /> Allow students to download this file (for offline reading)</label>
           <label class="qb-check" style="margin-top:0.4rem;"><input type="checkbox" id="assignment-protect-file" /> Protect this file from screenshots: Android students must open it in the app; others see their name over it; no open/download links</label>
@@ -435,18 +437,18 @@
 
           <div class="assignment-only">
             <div class="not-quiz">
-              <label>Upload folder link (optional - a Drive folder shared "Anyone with the link: Editor". Shown to students as an "Upload here" button for large files like videos - they upload in Drive, then paste the resulting file link into their submission.)</label>
+              <label for="assignment-upload-link">Upload folder link (optional - a Drive folder shared "Anyone with the link: Editor". Shown to students as an "Upload here" button for large files like videos - they upload in Drive, then paste the resulting file link into their submission.)</label>
               <input id="assignment-upload-link" type="url" placeholder="https://drive.google.com/drive/folders/..." />
             </div>
-            <label>Component (for grouping in Records)</label>
+            <label for="assignment-component">Component (for grouping in Records)</label>
             <select id="assignment-component">
               <option value="written">Written Work</option>
               <option value="performance">Performance Task</option>
             </select>
-            <label>Due date</label>
+            <label for="assignment-due">Due date</label>
             <input id="assignment-due" type="date" />
             <div id="assignment-filetype-wrap">
-            <label>Expected link type (shown to students as instructions)</label>
+            <label for="assignment-filetype">Expected link type (shown to students as instructions)</label>
             <select id="assignment-filetype">
               <option value="document">Document (Google Doc/PDF - "anyone with link")</option>
               <option value="code">Code (students paste &amp; run their code in-app; Gist/Doc link also OK)</option>
@@ -456,23 +458,23 @@
               <option value="quiz" hidden>Quiz</option>
             </select>
             <div id="assignment-code-wrap" class="hidden">
-              <label>Code language</label>
+              <label for="assignment-codelang">Code language</label>
               <select id="assignment-codelang">
                 <option value="java">Java (Run)</option>
                 <option value="csharp">C# (Run)</option>
                 <option value="web">Web page: HTML, CSS, JavaScript (Preview)</option>
               </select>
-              <label>Starter code (optional - learners see this in their code box)</label>
+              <label for="assignment-starter">Starter code (optional - learners see this in their code box)</label>
               <textarea id="assignment-starter" rows="8" spellcheck="false"></textarea>
             </div>
             </div>
             <div id="assignment-quiz-builder" class="hidden"></div>
             <div id="assignment-points-wrap">
-              <label>Total points</label>
+              <label for="assignment-total-points">Total points</label>
               <input id="assignment-total-points" type="number" min="1" required placeholder="e.g. 100" />
             </div>
             <div class="not-quiz">
-              <label style="margin-top:0.75rem;">Rubric reference file (optional - a Drive/Docs link to your rubric PDF/Word doc, shown to you while grading as your basis for scoring)</label>
+              <label for="assignment-rubric-link" style="margin-top:0.75rem;">Rubric reference file (optional - a Drive/Docs link to your rubric PDF/Word doc, shown to you while grading as your basis for scoring)</label>
               <input id="assignment-rubric-link" type="url" placeholder="https://drive.google.com/file/d/..." />
             </div>
           </div>
@@ -486,7 +488,7 @@
         <summary><strong>Set deadline for many at once</strong></summary>
         <div style="margin-top:0.5rem;">
           <p class="muted">After the due date, students can no longer submit or edit that assignment. Tick the assignments you want to apply the deadline to.</p>
-          <label>Due date</label>
+          <label for="bulk-due-date">Due date</label>
           <input id="bulk-due-date" type="date" />
           <label style="display:flex; align-items:center; gap:0.4rem; font-weight:normal; margin-top:0.5rem;">
             <input type="checkbox" id="bulk-due-all" style="width:auto;" /> Select all
@@ -508,33 +510,33 @@
       <details class="card">
         <summary><strong>Edit assignment</strong></summary>
         <form id="edit-assignment-form" style="margin-top:0.75rem;">
-          <label>Title</label>
+          <label for="edit-assignment-title">Title</label>
           <input id="edit-assignment-title" required />
-          <label>Topic (groups this in the student's course outline)</label>
+          <label for="edit-assignment-lesson">Topic (groups this in the student's course outline)</label>
           <div style="display:flex; gap:0.5rem; align-items:flex-start;">
             <select id="edit-assignment-lesson" style="flex:1;"></select>
             <button type="button" class="secondary" id="edit-assignment-lesson-add" title="Add a new topic" style="white-space:nowrap;">+ New</button>
           </div>
-          <label>Instructions (shown to students)</label>
+          <label for="edit-assignment-instructions">Instructions (shown to students)</label>
           <textarea id="edit-assignment-instructions" rows="4"></textarea>
-          <label>Material / instructions file link (optional)</label>
+          <label for="edit-assignment-instructions-link">Material / instructions file link (optional)</label>
           <input id="edit-assignment-instructions-link" type="url" placeholder="https://drive.google.com/file/d/..." />
           <label class="qb-check" style="margin-top:0.4rem;"><input type="checkbox" id="edit-assignment-allow-download" checked /> Allow students to download this file (for offline reading)</label>
           <label class="qb-check" style="margin-top:0.4rem;"><input type="checkbox" id="edit-assignment-protect-file" /> Protect this file from screenshots: Android students must open it in the app; others see their name over it; no open/download links</label>
           <div class="assignment-only">
             <div class="not-quiz">
-              <label>Upload folder link (optional - Drive folder shared "Anyone with the link: Editor", shown to students as an "Upload here" button)</label>
+              <label for="edit-assignment-upload-link">Upload folder link (optional - Drive folder shared "Anyone with the link: Editor", shown to students as an "Upload here" button)</label>
               <input id="edit-assignment-upload-link" type="url" placeholder="https://drive.google.com/drive/folders/..." />
             </div>
-            <label>Component (for grouping in Records)</label>
+            <label for="edit-assignment-component">Component (for grouping in Records)</label>
             <select id="edit-assignment-component">
               <option value="written">Written Work</option>
               <option value="performance">Performance Task</option>
             </select>
-            <label>Due date</label>
+            <label for="edit-assignment-due">Due date</label>
             <input id="edit-assignment-due" type="date" />
             <div id="edit-assignment-filetype-wrap">
-            <label>Expected link type</label>
+            <label for="edit-assignment-filetype">Expected link type</label>
             <select id="edit-assignment-filetype">
               <option value="document">Document (Google Doc/PDF - "anyone with link")</option>
               <option value="code">Code (students paste &amp; run their code in-app; Gist/Doc link also OK)</option>
@@ -544,23 +546,23 @@
               <option value="quiz" hidden>Quiz</option>
             </select>
             <div id="edit-assignment-code-wrap" class="hidden">
-              <label>Code language</label>
+              <label for="edit-assignment-codelang">Code language</label>
               <select id="edit-assignment-codelang">
                 <option value="java">Java (Run)</option>
                 <option value="csharp">C# (Run)</option>
                 <option value="web">Web page: HTML, CSS, JavaScript (Preview)</option>
               </select>
-              <label>Starter code (optional - learners see this in their code box)</label>
+              <label for="edit-assignment-starter">Starter code (optional - learners see this in their code box)</label>
               <textarea id="edit-assignment-starter" rows="8" spellcheck="false"></textarea>
             </div>
             </div>
             <div id="edit-assignment-quiz-builder" class="hidden"></div>
             <div id="edit-assignment-points-wrap">
-              <label>Total points</label>
+              <label for="edit-assignment-total-points">Total points</label>
               <input id="edit-assignment-total-points" type="number" min="1" required />
             </div>
             <div class="not-quiz">
-              <label style="margin-top:0.75rem;">Rubric reference file (optional)</label>
+              <label for="edit-assignment-rubric-link" style="margin-top:0.75rem;">Rubric reference file (optional)</label>
               <input id="edit-assignment-rubric-link" type="url" placeholder="https://drive.google.com/file/d/..." />
             </div>
           </div>
@@ -573,7 +575,7 @@
       <div id="assignment-context"></div>
       <div id="scores-summary"></div>
       <div id="images-gallery"></div>
-      <label id="submission-filter-label">Filter</label>
+      <label for="submission-filter" id="submission-filter-label">Filter</label>
       <select id="submission-filter">
         <option value="all">All</option>
         <option value="pending">Pending</option>
@@ -603,7 +605,7 @@
     import { initErrorReport } from "./js/error-report.js?v=2";
     initErrorReport({ page: "teacher", role: "teacher" });
   </script>
-  <script type="module" src="js/teacher.js?v=138"></script>
+  <script type="module" src="js/teacher.js?v=139"></script>
 
   <!-- PWA: register the service worker (see sw.js). Failure swallowed. -->
   <script>
