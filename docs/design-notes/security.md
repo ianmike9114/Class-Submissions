@@ -5,6 +5,7 @@ when needed. Read before editing this area; add new notes for this area here.
 
 ## What `firestore.rules` enforces (the real access control)
 
+- **Verified email:** every role needs one (`isSignedIn()`), and all sign-in routes give one.
 - **Owner isolation:** every teacher sees only their own subjects/sections/assignments/
   submissions/enrollments; the super admins see all. LIST rules keep the direct
   `resource.data.ownerEmail == request.auth.token.email` form (the query analyzer needs it).
@@ -16,6 +17,9 @@ when needed. Read before editing this area; add new notes for this area here.
 - **Enrollment create:** id `sectionId_uid`, real section owner, status `pending` unless the
   teacher invited that exact email (`invites/{sectionId}_{email}` exists). Students cannot
   self-approve and cannot stamp another teacher's email.
+- **Record ids:** the real document id always wins over stored data (pages build records as
+  `{ ...d.data(), id: d.id }`; test `tests/unit/document-id.test.js`), and the enrollment and
+  quiz-attempt create rules refuse an `id` field.
 - **Student updates** are field-limited (`hasOnly`) with simple type/size checks.
 - Lookups per request stay small (`get`/`exists` well under the 10-per-request cap).
 

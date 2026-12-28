@@ -149,8 +149,8 @@ export function signOutUser() {
 // Requires "Email link (passwordless sign-in)" enabled in Firebase Console
 // -> Authentication -> Sign-in method (under the Email/Password provider).
 // No firestore.rules change: this populates request.auth.token.email +
-// email_verified just like Google, and the rules key off email/uid only,
-// never sign_in_provider.
+// email_verified just like Google. The rules require a verified email and
+// key off email/uid, never sign_in_provider.
 const EMAIL_STORAGE_KEY = "emailForSignIn";
 
 // Sends the sign-in link. Lands the student back on this same index.html to
