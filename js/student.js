@@ -1577,26 +1577,34 @@ function renderResult(s, a) {
 // Chrome blocks (blank grey page). Show it in-page instead, same lightbox as
 // js/teacher.js openPhotoLightbox(). Event delegation: wired once, works for
 // every [data-photo-src] thumbnail rendered later.
-function openPhotoLightbox(src, label) {
+function openPhotoLightbox(src, label, opener) {
   const box = document.getElementById("photo-lightbox");
   const img = document.getElementById("photo-lightbox-img");
   if (!box || !img) return;
   img.src = src;
   img.alt = label || "";
+  box.photoOpener = opener;
   box.classList.remove("hidden");
+  document.getElementById("photo-lightbox-close")?.focus();
 }
-document.getElementById("photo-lightbox-close")?.addEventListener("click", () =>
-  document.getElementById("photo-lightbox").classList.add("hidden"));
+function closePhotoLightbox() {
+  const box = document.getElementById("photo-lightbox");
+  box.classList.add("hidden");
+  if (box.photoOpener?.isConnected) box.photoOpener.focus();
+}
+function onPhotoLightboxKey(e) {
+  const box = document.getElementById("photo-lightbox");
+  if (e.key === "Escape" && box && !box.classList.contains("hidden")) closePhotoLightbox();
+}
+document.getElementById("photo-lightbox-close")?.addEventListener("click", closePhotoLightbox);
 document.getElementById("photo-lightbox")?.addEventListener("click", (e) => {
-  if (e.target.id === "photo-lightbox") e.currentTarget.classList.add("hidden");
+  if (e.target.id === "photo-lightbox") closePhotoLightbox();
 });
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-photo-src]");
-  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title);
+  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title, btn);
 });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") document.getElementById("photo-lightbox")?.classList.add("hidden");
-});
+document.addEventListener("keydown", onPhotoLightboxKey);
 
 function renderSubmittedWork(s, a = null) {
   const parts = [];
@@ -2722,7 +2730,7 @@ el("sign-out").addEventListener("click", signOutUser);
 // while the student has unsaved photos, typed code/link, or a quiz on screen
 // (then a toast asks them to refresh after submitting). A sessionStorage marker
 // stops a reload loop if a cached shell keeps serving the old version.
-const APP_VERSION = 15;
+const APP_VERSION = 16;
 let versionToastShown = false;
 
 function hasTypedWork() {

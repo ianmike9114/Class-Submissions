@@ -227,19 +227,31 @@ async function quizQuestions(assignmentId, a) {
 // render unreliably (sometimes just the raw base64 text). Show it in-page
 // instead. Wired once via event delegation (below) so any current or future
 // [data-photo-src] thumbnail works without per-render rewiring.
-function openPhotoLightbox(src, label) {
+function openPhotoLightbox(src, label, opener) {
+  const box = el("photo-lightbox");
   const img = el("photo-lightbox-img");
   img.src = src;
   img.alt = label || "";
-  el("photo-lightbox").classList.remove("hidden");
+  box.photoOpener = opener;
+  box.classList.remove("hidden");
+  el("photo-lightbox-close").focus();
 }
-el("photo-lightbox-close").addEventListener("click", () => el("photo-lightbox").classList.add("hidden"));
+function closePhotoLightbox() {
+  const box = el("photo-lightbox");
+  box.classList.add("hidden");
+  if (box.photoOpener?.isConnected) box.photoOpener.focus();
+}
+function onPhotoLightboxKey(e) {
+  if (e.key === "Escape" && !el("photo-lightbox").classList.contains("hidden")) closePhotoLightbox();
+}
+el("photo-lightbox-close").addEventListener("click", closePhotoLightbox);
 el("photo-lightbox").addEventListener("click", (e) => {
-  if (e.target.id === "photo-lightbox") el("photo-lightbox").classList.add("hidden");
+  if (e.target.id === "photo-lightbox") closePhotoLightbox();
 });
+document.addEventListener("keydown", onPhotoLightboxKey);
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-photo-src]");
-  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title);
+  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title, btn);
 });
 
 // Cascade deletes (subject/section/assignment - each wipes everything
@@ -1235,6 +1247,8 @@ async function refreshNotifications(opts) {
   const countEl = el("notif-count");
   countEl.textContent = lastNotifications.totalCount;
   countEl.classList.toggle("hidden", lastNotifications.totalCount === 0);
+  el("notif-bell").setAttribute("aria-label",
+    lastNotifications.totalCount ? `Notifications, ${lastNotifications.totalCount} unread` : "Notifications");
 }
 
 function closeNotifDropdown() {

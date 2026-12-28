@@ -29,7 +29,7 @@
       if (t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark"); })();
   </script>
   <script src="js/theme.js?v=1" defer></script>
-  <link rel="stylesheet" href="css/style.css?v=67" />
+  <link rel="stylesheet" href="css/style.css?v=68" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#ffffff" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -65,7 +65,7 @@
 
         <hr style="margin:0.75rem 0; border:none; border-top:1px solid var(--amber);" />
         <p class="muted">Or stay here — we'll email you a one-tap sign-in link (works without leaving this app):</p>
-        <input type="email" id="email-link-input" placeholder="your-email@gmail.com" />
+        <input type="email" id="email-link-input" aria-label="Email address for your sign-in link" placeholder="your-email@gmail.com" />
         <button type="button" id="email-link-send" style="margin-top:0.5rem;">Email me a sign-in link</button>
         <p id="email-link-status" class="muted hidden" style="margin-top:0.5rem;"></p>
       </div>
@@ -86,7 +86,7 @@
         <div id="app-step1">
           <p><strong>Step 1 of 2: Get your sign-in link</strong></p>
           <p>Type your Gmail address, then tap <strong>Send link</strong>.</p>
-          <input type="email" id="app-email-input" placeholder="yourname@gmail.com" autocomplete="email" inputmode="email" />
+          <input type="email" id="app-email-input" aria-label="Your Gmail address" placeholder="yourname@gmail.com" autocomplete="email" inputmode="email" />
           <button type="button" id="app-email-send" style="margin-top:0.5rem; width:100%;">Send link</button>
           <p style="margin-top:0.5rem;"><a href="#" id="app-have-link">I already have a link</a></p>
         </div>
@@ -100,7 +100,7 @@
           </ol>
           <button type="button" id="app-link-paste-btn" style="width:100%; font-size:1.1rem; padding:0.8rem;">Paste</button>
           <p class="muted" style="margin-top:0.5rem;">If Paste doesn't work: press and hold the box below, tap <strong>Paste</strong>.</p>
-          <input type="url" id="app-link-paste" placeholder="Paste the link here" autocomplete="off" />
+          <input type="url" id="app-link-paste" aria-label="Sign-in link from your email" placeholder="Paste the link here" autocomplete="off" />
           <button type="button" id="app-link-signin" class="secondary" style="margin-top:0.5rem; width:100%;">Sign in</button>
           <p class="muted" style="margin-top:0.5rem;">Tapped the link by mistake? <a href="#" id="app-resend">Send a new link</a>.</p>
         </div>
@@ -120,7 +120,7 @@
       <div id="email-confirm" class="hidden" style="text-align:left; margin-top:1rem;">
         <p><strong>Confirm your email</strong></p>
         <p class="muted">Enter the email you asked us to send the sign-in link to:</p>
-        <input type="email" id="email-confirm-input" placeholder="your-email@gmail.com" />
+        <input type="email" id="email-confirm-input" aria-label="Email address you used for the link" placeholder="your-email@gmail.com" />
         <button type="button" id="email-confirm-btn" style="margin-top:0.5rem;">Finish signing in</button>
       </div>
 
