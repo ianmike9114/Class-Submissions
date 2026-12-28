@@ -12,8 +12,11 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Only a verified email counts: every role check below uses token.email.
+    // get() makes a missing field a plain "no".
     function isSignedIn() {
-      return request.auth != null;
+      return request.auth != null
+        && request.auth.token.get('email_verified', false) == true;
     }
 
     // Super admins - full cross-teacher access + manage the /teachers

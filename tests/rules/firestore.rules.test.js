@@ -57,6 +57,11 @@ function ctxFor(uid, email) {
     .firestore();
 }
 const anon = () => testEnv.unauthenticatedContext().firestore();
+// Signed in, but the email is not proven. Pass {} for a token with no
+// email_verified field at all.
+function unverifiedCtx(uid, email, claims = { email_verified: false }) {
+  return testEnv.authenticatedContext(uid, { email, ...claims }).firestore();
+}
 
 // Seed with rules off.
 const seed = (path, data) =>
@@ -1236,5 +1241,77 @@ describe("class lists and quiz questions are private", () => {
       await assertFails(updateDoc(doc(member(), "joinCodes", "AAAAAA"), { names: [] }));
       await assertSucceeds(updateDoc(doc(teacherA(), "joinCodes", "AAAAAA"), { names: [] }));
     });
+  });
+});
+
+// Each operation is refused for the unverified token, then succeeds for the
+// same account once verified, so the refusal can only come from the email check.
+describe.each([
+  ["email_verified false", { email_verified: false }],
+  ["no email_verified field", {}],
+])("unverified email is refused (%s)", (_label, claims) => {
+  async function onlyWhenVerified(uid, email, ops) {
+    const unverified = unverifiedCtx(uid, email, claims);
+    for (const op of ops) await assertFails(op(unverified));
+    const verified = ctxFor(uid, email);
+    for (const op of ops) await assertSucceeds(op(verified));
+  }
+
+  it("a granted teacher's email cannot read or write that teacher's data", async () => {
+    await onlyWhenVerified("ua", TEACHER_A, [
+      (db) => getDoc(doc(db, "teachers", TEACHER_A)),
+      (db) => getDoc(doc(db, "submissions", "subA_stud1")),
+      (db) => getDocs(query(collection(db, "submissions"), where("ownerEmail", "==", TEACHER_A))),
+      (db) => getDocs(query(collection(db, "subjects"), where("ownerEmail", "==", TEACHER_A))),
+      (db) => addDoc(collection(db, "subjects"), { ownerEmail: TEACHER_A, name: "New" }),
+      (db) => updateDoc(doc(db, "subjects", "subjA"), { name: "Renamed" }),
+      (db) => setDoc(doc(db, "settings", TEACHER_A), { ownerEmail: TEACHER_A, currentTerm: "3" }),
+      (db) => updateDoc(doc(db, "submissions", "subA_stud1"), { status: "published" }),
+      (db) => deleteDoc(doc(db, "submissions", "subA_stud1")),
+    ]);
+  });
+
+  it("a super admin's email gets no admin access", async () => {
+    await onlyWhenVerified("adm", SUPER_ADMIN, [
+      (db) => getDoc(doc(db, "submissions", "subA_stud1")),
+      (db) => getDocs(collection(db, "subjects")),
+      (db) => getDocs(collection(db, "teachers")),
+      (db) => getDocs(collection(db, "clientErrors")),
+      (db) => setDoc(doc(db, "teachers", "new@x.com"), { email: "new@x.com" }),
+      (db) => updateDoc(doc(db, "assignments", "a1"), { title: "Renamed" }),
+      (db) => updateDoc(doc(db, "sections", "secLegacy"), { sectionName: "Renamed" }),
+      (db) => deleteDoc(doc(db, "teachers", TEACHER_B)),
+    ]);
+  });
+
+  it("an invited student's email cannot read the invite or enroll as approved", async () => {
+    await seed("invites/secA_s1@x.com", {
+      studentEmail: "s1@x.com", sectionId: "secA", ownerEmail: TEACHER_A, studentName: "Juan",
+    });
+    await onlyWhenVerified("student1", "s1@x.com", [
+      (db) => getDoc(doc(db, "invites", "secA_s1@x.com")),
+      (db) => getDocs(query(collection(db, "invites"), where("studentEmail", "==", "s1@x.com"))),
+      (db) => setDoc(doc(db, "enrollments", "secA_student1"), enrolled("student1", "secA", { studentEmail: "s1@x.com" })),
+      (db) => deleteDoc(doc(db, "invites", "secA_s1@x.com")),
+    ]);
+  });
+
+  it("an ordinary student can do nothing", async () => {
+    await seed("submissions/ownSub9", work());
+    await onlyWhenVerified("student9", "s9@x.com", [
+      (db) => getDoc(doc(db, "subjects", "subjA")),
+      (db) => getDoc(doc(db, "sections", "secA")),
+      (db) => getDoc(doc(db, "settings", TEACHER_A)),
+      (db) => getDoc(doc(db, "assignments", "a1")),
+      (db) => getDocs(query(collection(db, "enrollments"), where("studentUID", "==", "student9"))),
+      (db) => getDoc(doc(db, "submissions", "ownSub9")),
+      (db) => setDoc(doc(db, "submissions", "a1_student9"), work()),
+      (db) => updateDoc(doc(db, "submissions", "ownSub9"), edit()),
+      (db) => setDoc(doc(db, "enrollments", "secB_student9"),
+        enrolled("student9", "secB", { ownerEmail: TEACHER_B, studentEmail: "s9@x.com", status: "pending" })),
+      (db) => setDoc(doc(db, "clientErrors", "e1"),
+        { message: "boom", uid: "student9", email: "s9@x.com", createdAt: serverTimestamp() }),
+      (db) => deleteDoc(doc(db, "submissions", "ownSub9")),
+    ]);
   });
 });
