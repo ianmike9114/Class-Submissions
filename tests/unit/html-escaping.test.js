@@ -7,6 +7,7 @@ import { parseAst } from "rollup/parseAst";
 import { esc, escAttr, isHttpUrl } from "../../js/shared.js";
 import { penaltyNote, maxAfterReturns, RETURN_PENALTY } from "../../js/grading.js";
 import { toEmbedUrl, toDownloadUrl, embedBlockFor, extractFirstEmbeddableUrl } from "../../js/embed.js";
+import { quizCount } from "../../js/private-data.js";
 
 const src = (f) => readFileSync(new URL(`../../js/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 // A top-level function, from its declaration to the closing brace at column 0.
@@ -208,6 +209,106 @@ describe("links typed by a teacher", () => {
   });
 });
 
+describe("links on the teacher's review screens", () => {
+  const BAD = "javascript:alert(1)";
+  const open = "<a href=";
+
+  it("keeps the upload folder above the submissions unclickable unless it is http(s)", () => {
+    const render = (uploadFolderLink) => {
+      const box = {};
+      lift("teacher.js", "renderAssignmentContext", {
+        el: () => box, escAttr, isHttpUrl, embedBlockFor, extractFirstEmbeddableUrl, openInChromeButton: () => "",
+      })({ uploadFolderLink });
+      return box.innerHTML;
+    };
+    expect(render("https://example.com/folder")).toContain(open);
+    expect(render(BAD)).not.toContain(open);
+  });
+
+  it("keeps the rubric link in the review form unclickable unless it is http(s)", async () => {
+    const review = async (rubricReferenceLink) => {
+      const box = { innerHTML: "", querySelector: () => null, querySelectorAll: () => [] };
+      const docs = { submissions: { assignmentId: "a1", status: "pending" }, assignments: { totalPoints: 10, rubricReferenceLink } };
+      const openReview = lift("teacher.js", "openReview", {
+        db: {}, doc: (_db, col) => col, getDoc: async (col) => ({ data: () => docs[col] }),
+        el: () => box, escAttr, isHttpUrl, toEmbedUrl, maxAfterReturns, penaltyNote, quizAutoScores: new Map(),
+      });
+      // Only the markup matters; wiring the buttons needs a real page.
+      await openReview("s1").catch(() => {});
+      return box.innerHTML;
+    };
+    expect(await review("https://example.com/rubric")).toContain(open);
+    const html = await review(BAD);
+    expect(html).toContain("Your rubric (reference)");
+    expect(html).not.toContain(open);
+  });
+});
+
+// ---------- numbers stored by teachers ----------
+describe("stored numbers on the student page", () => {
+  const card = (totalPoints) => {
+    const { code, ast } = parsed("student.js");
+    return run(code, templates(ast, code, "loadEverything", "row").find((t) => code.slice(t.start, t.end).includes("Total points")), {
+      a: { title: "t", allowedFileTypes: "document", totalPoints }, aDoc: { id: "a1" }, esc, isNew: false, isDone: false,
+      instructionsText: () => "", materialBlock: () => "", instructionsFileBlock: "", uploadFolderBlock: "",
+      isPastDue: () => true, renderQuizIntro: () => "", renderSubmitForm: () => "",
+    });
+  };
+  const oldGrade = (score, totalPoints) => {
+    const { code, ast } = parsed("student.js");
+    return run(code, constInit(ast, "loadEverything", "oldGradeLine"),
+      { s: { status: "returned", finalGrade: { score } }, a: { totalPoints }, hasOldGrade: true, esc });
+  };
+  const result = (score, totalPoints) =>
+    lift("student.js", "renderResult", { penaltyNote, esc })({ finalGrade: { score } }, { totalPoints });
+  const intro = (quiz) => lift("student.js", "renderQuizIntro", {
+    quizNeedsApp: () => false, quizCount, quizFullscreenSupported: () => true, QUIZ_BREACH_LIMIT: 3, esc,
+  })("a1", { quiz });
+
+  it("are text", () => {
+    for (const html of [card(ATTACK), oldGrade(ATTACK, 10), oldGrade(5, ATTACK), result(ATTACK, 10), result(5, ATTACK),
+      intro({ questionCount: ATTACK }), intro({ questionCount: 10, secondsPerItem: ATTACK })]) {
+      expectText(html, ATTACK);
+    }
+    expectText(intro({ questionCount: ATTACK, drawCount: 0 }), ATTACK);
+  });
+
+  it.each([[10, "10"], [0, "0"], [null, "null"], [undefined, "undefined"]])("show %s as before", (value, shown) => {
+    expect(card(value)).toContain(`Total points: ${shown}</div>`);
+    expect(oldGrade(value, value)).toContain(`: ${shown} / ${shown}</p>`);
+    expect(result(value, value)).toContain(value === undefined ? "Graded" : `<strong>${shown} / ${shown}</strong>`);
+  });
+});
+
+describe("stored numbers on the teacher's page", () => {
+  const sizeLabel = lift("teacher.js", "quizSizeLabel", { quizCount, escAttr });
+  const summary = (score, totalPoints) => {
+    const box = {};
+    lift("teacher.js", "renderScoresSummary", { el: () => box, escAttr, displayStudentName: (n) => n, maxAfterReturns })(
+      [{ status: "published", studentName: "A", finalGrade: { score } }], totalPoints);
+    return box.innerHTML;
+  };
+
+  it("are text in the quiz size, assignment list and scores summary", () => {
+    expectText(sizeLabel({ quiz: { questionCount: ATTACK } }), ATTACK);
+    expect(sizeLabel({ quiz: { questionCount: 30, drawCount: ATTACK } })).toBe("30 items");
+    const { code, ast } = parsed("teacher.js");
+    const rowHtml = run(code, constInit(ast, "loadAssignments", "rowHtml"),
+      { toPrintUrl: () => null, quizSizeLabel: sizeLabel, escAttr, isHttpUrl });
+    expectText(rowHtml({ id: "a1", data: () => ({ title: "t", allowedFileTypes: "quiz", quiz: { secondsPerItem: ATTACK } }) }), ATTACK);
+    expectText(summary(ATTACK, 10), ATTACK);
+    expectText(summary(5, ATTACK), ATTACK);
+  });
+
+  it("show normal, zero and missing values as before", () => {
+    expect(sizeLabel({ quiz: { questionCount: 30, drawCount: 10 } })).toBe("30-item bank · 10 each");
+    expect(sizeLabel({ quiz: { questionCount: 0 } })).toBe("0 items");
+    expect(summary(0, 10)).toContain("<td>0/10</td>");
+    expect(summary(undefined, undefined)).toContain("<td>—/—</td>");
+    expect(summary(null, 0)).toContain("<td>—/0</td>");
+  });
+});
+
 // Guard: walk every HTML template (and innerHTML / insertAdjacentHTML value),
 // follow what can end up in the output, and fail on a typed field that did not
 // go through esc()/escAttr(). Text used elsewhere (textContent, alert, file
@@ -215,9 +316,17 @@ describe("links typed by a teacher", () => {
 const FIELDS = new Set(["title", "subjectName", "sectionName", "teacherName", "name", "listName", "matchedExisting",
   "lesson", "gradeLevel", "schoolYear", "term", "dueDate", "instructions", "allowedFileTypes", "joinCode",
   "link", "demoLink", "instructionsLink", "uploadFolderLink", "rubricReferenceLink", "photoURL",
-  "studentName", "studentEmail", "email", "teacher", "section", "subject"]);
+  "studentName", "studentEmail", "email", "teacher", "section", "subject",
+  // Numbers as stored: the value in the database may be any type.
+  "totalPoints", "secondsPerItem", "questionCount", "drawCount", "score", "examMax", "manualExams", "manualScores"]);
+// Objects whose entries (map[key]) are such numbers.
+const NUMBER_MAPS = new Set(["examMax", "manualExams", "manualScores"]);
+// Calls that hand back a stored number as it is.
+const RAW_CALLS = new Set(["quizCount"]);
+// Functions returning plain text that their callers put into markup.
+const HTML_BUILDERS = new Set(["quizSizeLabel"]);
 // Bare variables (mostly parameters) that carry those values.
-const NAMES = new Set(["name", "title", "subjectName", "sectionName", "lesson", "email", "assignmentTitle", "defaultDescription", "src", "url"]);
+const NAMES = new Set(["name", "title", "subjectName", "sectionName", "lesson", "email", "assignmentTitle", "defaultDescription", "src", "url", "totalPoints"]);
 const PASS_THROUGH = new Set(["displayStudentName", "shortDate", "joinLinkFor", "String", "draftReportDescription"]);
 // Reviewed exceptions, by exact source text. Add one only with a reason.
 const ALLOWED = new Set([]);
@@ -244,6 +353,9 @@ function rawFields(file, code = src(file)) {
     if (n.type === "TemplateLiteral" && n.quasis.some((q) => /<\/?[a-zA-Z]|="/.test(q.value.raw))) roots.push(...n.expressions);
     if (n.type === "AssignmentExpression" && /\.(inner|outer)HTML$/.test(text(n.left))) roots.push(n.right);
     if (n.type === "CallExpression" && /insertAdjacentHTML$/.test(text(n.callee))) roots.push(n.arguments[1]);
+    if (n.type === "FunctionDeclaration" && HTML_BUILDERS.has(n.id.name)) {
+      find(n.body, (m) => m.type === "ReturnStatement").forEach((r) => roots.push(r.argument));
+    }
     roots.forEach((r) => scopes.push([r, next]));
     CHILD_KEYS(n).forEach((c) => collect(c, next));
   })(ast, [new Map()]);
@@ -252,6 +364,16 @@ function rawFields(file, code = src(file)) {
     const line = code.slice(0, n.start).split("\n").length;
     if (!ALLOWED.has(text(n))) bad.add(`${file}:${line} ${text(n)}`);
   };
+  function isNumberMap(n, chain, seen = new Set()) {
+    if (!n || seen.has(n)) return false;
+    seen.add(n);
+    if (n.type === "ChainExpression") return isNumberMap(n.expression, chain, seen);
+    if (n.type === "MemberExpression") return !n.computed && NUMBER_MAPS.has(n.property.name);
+    if (n.type === "LogicalExpression") return isNumberMap(n.left, chain, seen) || isNumberMap(n.right, chain, seen);
+    if (n.type !== "Identifier") return false;
+    return NUMBER_MAPS.has(n.name)
+      || (chain.findLast((m) => m.has(n.name))?.get(n.name) || []).some((v) => isNumberMap(v, chain, seen));
+  }
   function check(n, chain, seen) {
     if (!n) return;
     const go = (m, c = chain) => check(m, c, seen);
@@ -262,7 +384,12 @@ function rawFields(file, code = src(file)) {
       case "BinaryExpression": if (n.operator === "+") { go(n.left); go(n.right); } break;
       case "ArrayExpression": n.elements.forEach((e) => go(e)); break;
       case "AwaitExpression": go(n.argument); break;
-      case "MemberExpression": if (!n.computed && FIELDS.has(n.property.name)) report(n); break;
+      case "ChainExpression": go(n.expression); break;
+      case "MemberExpression":
+        // x.dataset.name is the name of a data- attribute, not a stored value.
+        if (n.object.property?.name === "dataset" && NUMBER_MAPS.has(n.property.name)) break;
+        if (n.computed ? isNumberMap(n.object, chain) : FIELDS.has(n.property.name)) report(n);
+        break;
       case "ArrowFunctionExpression":
       case "FunctionExpression":
         if (n.body.type !== "BlockStatement") go(n.body);
@@ -271,7 +398,8 @@ function rawFields(file, code = src(file)) {
       case "CallExpression": {
         const callee = text(n.callee);
         if (callee === "esc" || callee === "escAttr") break;
-        if (PASS_THROUGH.has(callee)) n.arguments.forEach((a) => go(a));
+        if (RAW_CALLS.has(callee)) report(n);
+        else if (PASS_THROUGH.has(callee)) n.arguments.forEach((a) => go(a));
         else if (/\.(map|flatMap)$/.test(callee)) go(n.arguments[0]);
         else if (/\.(join|filter|trim|toUpperCase|replace|slice|sort)$/.test(callee)) go(n.callee.object);
         else if (/^section(Map|Names)\.get$/.test(callee)) report(n);
@@ -306,6 +434,19 @@ describe("no typed field goes into markup unescaped", () => {
       note.textContent = \`\${a.sectionName}\`;
     }`);
     expect(bad.map((b) => b.split(" ")[1]).sort()).toEqual(["a.dueDate", "a.lesson", "a.title"]);
+  });
+
+  it("the guard also follows stored numbers", () => {
+    const bad = rawFields("x.js", `function quizSizeLabel(a) { const d = a.quiz?.drawCount; return d + " each"; }
+    function f(a, s, section) {
+      const examMax = { ...(section.manualExams || {}) };
+      const scores = s.manualScores || {};
+      const v = scores[ex.key];
+      const n = quizCount(a);
+      box.innerHTML = \`<b>\${v ?? ""}</b><i>\${examMax[ex.key]}</i><u>\${n}</u><s>\${s.finalGrade?.score ?? 0}</s><em>\${a?.totalPoints}</em><p>\${escAttr(a.totalPoints)}\${Number(a.totalPoints) || 0}\${rows[0]}</p>\`;
+    }`);
+    expect(bad.map((b) => b.slice(b.indexOf(" ") + 1)).sort())
+      .toEqual(["a.quiz?.drawCount", "a?.totalPoints", "examMax[ex.key]", "quizCount(a)", "s.finalGrade?.score", "scores[ex.key]"]);
   });
 
   it.each(["student.js", "teacher.js"])("%s", (file) => {

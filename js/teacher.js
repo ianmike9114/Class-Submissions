@@ -1,5 +1,5 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
-import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig, singleFlight } from "./shared.js?v=5";
+import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig, singleFlight, isHttpUrl } from "./shared.js?v=5";
 import { guardPage, signOutUser } from "./auth.js?v=10";
 import {
   collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, orderBy, limit, serverTimestamp, increment,
@@ -2622,7 +2622,6 @@ async function openSection(sectionId) {
 // collection and no firestore.rules change - a section update is already
 // owner-scoped.
 // Student-controlled values: only http(s) links become <a href>, only data:image/ becomes <img src>.
-function isHttpUrl(u) { return /^https?:\/\//i.test(String(u || "").trim()); }
 function isImageDataUrl(u) { return /^data:image\//i.test(String(u || "")); }
 
 // Options for a topic <select>: a "no topic" default, every managed topic,
@@ -2735,7 +2734,7 @@ function renderActivitiesSummary(assignments) {
       ${items.map((a) => `
         <tr>
           <td>${escAttr(a.title)}</td>
-          <td>${a.totalPoints}</td>
+          <td>${escAttr(a.totalPoints)}</td>
           <td>${escAttr(a.dueDate || "—")}</td>
         </tr>`).join("")}`)
     .join("");
@@ -2862,8 +2861,8 @@ async function renderActivityScores(assignments, sectionId) {
         possible += Number(a.totalPoints) || 0;
         const note = penaltyNote(a.totalPoints, sub.returnCount);
         return note
-          ? `<td class="score-cell" data-score-assignment="${a.id}" data-score-student="${escAttr(s.studentName || "")}" title="${escAttr(note)}">${score}/${a.totalPoints}*</td>`
-          : `<td ${attrs}>${score}/${a.totalPoints}</td>`;
+          ? `<td class="score-cell" data-score-assignment="${a.id}" data-score-student="${escAttr(s.studentName || "")}" title="${escAttr(note)}">${score}/${escAttr(a.totalPoints)}*</td>`
+          : `<td ${attrs}>${score}/${escAttr(a.totalPoints)}</td>`;
       }
       const label = STATUS_LABELS[sub.status] || sub.status;
       return `<td ${attrs}><span class="status-${sub.status === "returned" ? "returned" : "pending"}">${escAttr(label)}</span></td>`;
@@ -2873,7 +2872,7 @@ async function renderActivityScores(assignments, sectionId) {
       const v = scores[ex.key];
       if (v != null && examMax[ex.key] != null) { earned += Number(v); possible += Number(examMax[ex.key]); }
       return `<td class="manual-cell"><input type="number" min="0" step="any" inputmode="decimal" class="manual-score"
-        data-exam="${ex.key}" data-enrollment="${s.enrollmentId}" value="${v ?? ""}"
+        data-exam="${ex.key}" data-enrollment="${s.enrollmentId}" value="${escAttr(v ?? "")}"
         aria-label="${ex.label} score" /></td>`;
     }).join("");
     const total = possible ? `${roundPts(earned)}/${roundPts(possible)}` : "—";
@@ -2907,10 +2906,10 @@ async function renderActivityScores(assignments, sectionId) {
             ${groups.map((g) => `<th colspan="${g.items.length}">${g.label}</th>`).join("")}
             <th colspan="${MANUAL_EXAMS.length}">Exams (manual)</th>
             <th rowspan="2">Total</th><th rowspan="2">Missing</th></tr>
-          <tr>${ordered.map((a) => `<th><button type="button" class="link-button" data-score-assignment="${a.id}" title="Open ${escAttr(a.title)}">${escAttr(a.title)}</button><br><span class="muted">${a.totalPoints} pts</span></th>`).join("")}
+          <tr>${ordered.map((a) => `<th><button type="button" class="link-button" data-score-assignment="${a.id}" title="Open ${escAttr(a.title)}">${escAttr(a.title)}</button><br><span class="muted">${escAttr(a.totalPoints)} pts</span></th>`).join("")}
             ${MANUAL_EXAMS.map((ex) => `<th>${ex.label}<br><label class="muted manual-max-label">max
               <input type="number" min="0" step="any" inputmode="decimal" class="manual-score manual-max" data-exam-max="${ex.key}"
-                value="${examMax[ex.key] ?? ""}" placeholder="pts" aria-label="${ex.label} max points" /></label></th>`).join("")}</tr>
+                value="${escAttr(examMax[ex.key] ?? "")}" placeholder="pts" aria-label="${ex.label} max points" /></label></th>`).join("")}</tr>
         </thead>
         <tbody>${bodyRows}</tbody>
       </table>
@@ -3137,10 +3136,10 @@ function wireExamImport({ box, students, roster, sectionId, examMax, rerender })
           <thead><tr><th>Name in Excel</th><th>Student in class</th><th>Score</th></tr></thead>
           <tbody>${rows.map((r) => {
             const old = r.student?.manualScores?.[key];
-            const change = r.student && old != null && old !== r.score ? ` <span class="muted">(was ${old})</span>` : "";
+            const change = r.student && old != null && old !== r.score ? ` <span class="muted">(was ${escAttr(old)})</span>` : "";
             return `<tr${r.problem ? ' class="import-problem"' : ""}><td>${escAttr(r.name)}</td>
               <td>${r.student ? escAttr(displayStudentName(r.student.studentName)) : ""}${r.problem ? ` <span class="status-returned">&#9888; ${r.problem}</span>` : ""}</td>
-              <td>${r.score}${change}</td></tr>`;
+              <td>${escAttr(r.score)}${change}</td></tr>`;
           }).join("")}</tbody>
         </table>
       </div>
@@ -3284,7 +3283,7 @@ async function loadAssignments() {
       ? "Reading material · not graded"
       : [a.dueDate ? `Due ${escAttr(a.dueDate)}` : "No due date",
          a.totalPoints !== undefined && a.totalPoints !== "" ? `${escAttr(a.totalPoints)} pts` : "",
-         isQuiz ? `${quizSizeLabel(a)} · ${a.quiz?.secondsPerItem || 60}s each`
+         isQuiz ? `${quizSizeLabel(a)} · ${escAttr(a.quiz?.secondsPerItem || 60)}s each`
            : a.allowedFileTypes ? escAttr(a.allowedFileTypes) : ""].filter(Boolean).join(" · ");
     return `
       <div class="assign-row">
@@ -4123,7 +4122,7 @@ function renderScoresSummary(submissions, totalPoints) {
       <summary><strong>Scores summary (${graded.length} graded)</strong></summary>
       <table class="records-grid" style="margin-top:0.75rem;">
         <thead><tr><th>Name</th><th>Score</th></tr></thead>
-        <tbody>${graded.map((s) => `<tr><td>${escAttr(displayStudentName(s.studentName))}</td><td>${s.finalGrade?.score ?? "—"}/${totalPoints ?? "—"}${s.returnCount > 0 ? ` <span class="muted">(max ${maxAfterReturns(totalPoints, s.returnCount)})</span>` : ""}</td></tr>`).join("")}</tbody>
+        <tbody>${graded.map((s) => `<tr><td>${escAttr(displayStudentName(s.studentName))}</td><td>${escAttr(s.finalGrade?.score ?? "—")}/${escAttr(totalPoints ?? "—")}${s.returnCount > 0 ? ` <span class="muted">(max ${maxAfterReturns(totalPoints, s.returnCount)})</span>` : ""}</td></tr>`).join("")}</tbody>
       </table>
     </details>`;
 }
@@ -5031,7 +5030,7 @@ async function loadQuizReviewData(assignmentId, a, ownedDocs, memo = null) {
   const unfinishedCard = document.createElement("div");
   unfinishedCard.className = "card";
   unfinishedCard.innerHTML = `
-    <strong>Quiz</strong> <span class="muted">${drawCount ? `Bank: ${questions.length} items · each student gets ${drawCount}` : `${questions.length} items`} · ${formatDuration(quizTimeLimitSeconds(perStudent, a.quiz?.secondsPerItem) * 1000)} time limit</span>
+    <strong>Quiz</strong> <span class="muted">${drawCount ? `Bank: ${questions.length} items · each student gets ${escAttr(drawCount)}` : `${questions.length} items`} · ${formatDuration(quizTimeLimitSeconds(perStudent, a.quiz?.secondsPerItem) * 1000)} time limit</span>
     ${key ? "" : `<p class="status-pending">${loaded ? "Answer key not found" : "Couldn't load the questions (press Refresh)"} - auto-check is off; grade by hand.</p>`}
     ${unfinished.length ? `<div style="margin-top:0.5rem;"><div class="muted">Started but not submitted (may still be taking it):</div>
       ${unfinished.map((t) => `<div class="quiz-unfinished">${escAttr(displayStudentName(t.studentName || t.studentUID))}
@@ -5044,7 +5043,7 @@ async function loadQuizReviewData(assignmentId, a, ownedDocs, memo = null) {
 function quizSizeLabel(a) {
   const n = quizCount(a);
   const d = a.quiz?.drawCount;
-  const size = d && d < n ? `${n}-item bank · ${d} each` : `${n} items`;
+  const size = d && d < n ? `${escAttr(n)}-item bank · ${escAttr(d)} each` : `${escAttr(n)} items`;
   return a.quiz?.requireApp ? `${size} · 📱 app required on Android` : size;
 }
 
@@ -5227,7 +5226,7 @@ async function renderPreviousAttempts(submissionId, assignmentId, a) {
             : `<div class="muted">(no work saved)</div>`;
       return `<div class="card" style="margin-bottom:0.5rem;">
         <strong>Attempt ${attempts.length - i}</strong> <span class="muted">returned ${when}</span>
-        <div class="muted">Returned with: ${att.score ?? "—"}${att.feedback ? " · " + escAttr(att.feedback) : ""}</div>
+        <div class="muted">Returned with: ${escAttr(att.score ?? "—")}${att.feedback ? " · " + escAttr(att.feedback) : ""}</div>
         ${work}
       </div>`;
     }).join("");
@@ -5283,7 +5282,7 @@ async function openReview(submissionId) {
   container.innerHTML = `
     <div class="card">
       ${rubricBlock}
-      <label>Score (out of ${a.totalPoints})</label>
+      <label>Score (out of ${escAttr(a.totalPoints)})</label>
       ${capNote ? `<div class="status-returned" data-cap-note style="margin-bottom:0.3rem;">${capNote}</div>` : ""}
       <input type="number" id="score-${escAttr(submissionId)}" min="0" max="${cap}" value="${draftScore}" />
       <label>Feedback</label>
@@ -5660,7 +5659,7 @@ async function openQuizzes() {
         <strong>${escAttr(subjects.get(sec.subjectId).name || "")}</strong> <span class="muted">· ${escAttr(sec.sectionName || "")}</span>
         ${bySection.get(sec.id).map((d) => {
           const a = d.data();
-          const meta = [quizSizeLabel(a), `${a.quiz?.secondsPerItem || 60}s each`,
+          const meta = [quizSizeLabel(a), `${escAttr(a.quiz?.secondsPerItem || 60)}s each`,
             a.dueDate ? `Due ${escAttr(a.dueDate)}` : "No due date"].join(" · ");
           return `<div class="assign-row">
             <div class="assign-main">
@@ -6041,7 +6040,7 @@ async function loadRecords() {
   const groupHeaderCells = groups.map((g) => `<th colspan="${g.assignments.length}">${g.label}</th>`).join("")
     + `<th colspan="${MANUAL_EXAMS.length}">Exams (manual)</th>`;
   const titleHeaderCells = orderedAssignments.map((a) => `<th>${escAttr(a.title)}</th>`).join("")
-    + MANUAL_EXAMS.map((ex) => `<th>${ex.label}${examMax[ex.key] != null ? `<br><span class="muted">${examMax[ex.key]} pts</span>` : ""}</th>`).join("");
+    + MANUAL_EXAMS.map((ex) => `<th>${ex.label}${examMax[ex.key] != null ? `<br><span class="muted">${escAttr(examMax[ex.key])} pts</span>` : ""}</th>`).join("");
 
   // Exact string match misses students whose enrollment name is a
   // reordered/shortened version of the roster name (e.g. enrollment
@@ -6068,14 +6067,14 @@ async function loadRecords() {
       if (sub.status === "published") {
         const note = penaltyNote(a.totalPoints, sub.returnCount);
         return note
-          ? `<td title="${note}">${sub.finalGrade?.score ?? 0}/${a.totalPoints}*</td>`
-          : `<td>${sub.finalGrade?.score ?? 0}/${a.totalPoints}</td>`;
+          ? `<td title="${note}">${escAttr(sub.finalGrade?.score ?? 0)}/${escAttr(a.totalPoints)}*</td>`
+          : `<td>${escAttr(sub.finalGrade?.score ?? 0)}/${escAttr(a.totalPoints)}</td>`;
       }
       return `<td class="status-${escAttr(sub.status)}">${escAttr(sub.status)}</td>`;
     }).join("") + MANUAL_EXAMS.map((ex) => {
       const v = enrollment?.manualScores?.[ex.key];
       if (v == null) return `<td class="muted">—</td>`;
-      return `<td>${v}${examMax[ex.key] != null ? `/${examMax[ex.key]}` : ""}</td>`;
+      return `<td>${escAttr(v)}${examMax[ex.key] != null ? `/${escAttr(examMax[ex.key])}` : ""}</td>`;
     }).join("");
     const missingCell = `<td><span class="status-${missing > 0 ? "returned" : "published"}">${missing}/${orderedAssignments.length}</span></td>`;
     return `<tr><td>${escAttr(name)}</td>${missingCell}${cells}</tr>`;

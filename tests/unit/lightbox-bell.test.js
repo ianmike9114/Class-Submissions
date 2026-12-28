@@ -2,6 +2,7 @@
 // The functions are lifted out of the source, as in html-escaping.test.js.
 import { describe, it, expect } from "vitest";
 import { readFileSync } from "node:fs";
+import { parseAst } from "rollup/parseAst";
 
 const src = (f) => readFileSync(new URL(`../../js/${f}`, import.meta.url), "utf8").replace(/\r\n/g, "\n");
 function lift(file, name, deps) {
@@ -78,6 +79,22 @@ describe.each(["teacher.js", "student.js"])("photo lightbox in %s", (file) => {
     thumb.isConnected = false;
     close();
     expect(thumb.focused).toBe(0);
+  });
+
+  it("remembers the clicked photo button", () => {
+    const code = src(file);
+    const handler = parseAst(code).body.map((n) => code.slice(n.start, n.end))
+      .find((t) => t.startsWith(`document.addEventListener("click"`) && t.includes("[data-photo-src]"));
+    let onClick;
+    const calls = [];
+    new Function("document", "openPhotoLightbox", handler)(
+      { addEventListener: (_type, fn) => { onClick = fn; } }, (...args) => calls.push(args));
+    const btn = { dataset: { photoSrc: "data:x" }, title: "page 1" };
+    onClick({ target: { closest: (sel) => (sel === "[data-photo-src]" ? btn : null) } });
+    onClick({ target: { closest: () => null } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toEqual(["data:x", "page 1", btn]);
+    expect(calls[0][2]).toBe(btn);
   });
 
   it("is wired to the keyboard", () => {

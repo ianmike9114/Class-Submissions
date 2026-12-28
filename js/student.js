@@ -878,7 +878,7 @@ async function loadEverything() {
           ${instructionsFileBlock}
           ${uploadFolderBlock}
           ${a.allowedFileTypes === "quiz" ? "" : `<div class="muted">Type: ${esc(a.allowedFileTypes)}</div>`}
-          <div class="muted">Total points: ${a.totalPoints}</div>
+          <div class="muted">Total points: ${esc(String(a.totalPoints))}</div>
           ${isPastDue(a)
             ? `<p class="status-pending" style="display:inline-block; margin-top:0.5rem;">Closed — deadline passed (was due ${esc(a.dueDate)})</p>`
             : a.allowedFileTypes === "quiz"
@@ -920,7 +920,7 @@ async function loadEverything() {
         // - show it so the student isn't left thinking the grade vanished.
         const hasOldGrade = s.finalGrade?.score !== undefined && a.totalPoints !== undefined;
         const oldGradeLine = s.status === "returned" && hasOldGrade
-          ? `<p class="muted">Current grade (updates when re-graded): ${s.finalGrade.score} / ${a.totalPoints}</p>`
+          ? `<p class="muted">Current grade (updates when re-graded): ${esc(String(s.finalGrade.score))} / ${esc(String(a.totalPoints))}</p>`
           : "";
         row.innerHTML = `
           <strong>${esc(a.title)}</strong>
@@ -928,7 +928,7 @@ async function loadEverything() {
           ${s.status === "returned" && s.finalGrade?.feedback ? `<p class="muted">${esc(s.finalGrade.feedback)}</p>` : ""}
           ${oldGradeLine}
           ${s.status !== "published" && penaltyNote(a.totalPoints, s.returnCount)
-            ? `<p class="status-returned" data-cap-note>Late resubmission: your max score is now ${maxAfterReturns(a.totalPoints, s.returnCount)} / ${a.totalPoints} (−${RETURN_PENALTY} each time it is returned for revision).</p>` : ""}
+            ? `<p class="status-returned" data-cap-note>Late resubmission: your max score is now ${maxAfterReturns(a.totalPoints, s.returnCount)} / ${esc(String(a.totalPoints))} (−${RETURN_PENALTY} each time it is returned for revision).</p>` : ""}
           ${materialBlock(a)}
           ${renderSubmittedWork(s, a)}
           ${actionsBlock}`;
@@ -1562,7 +1562,7 @@ function materialBlock(a) {
 // of "undefined / undefined" for those.
 function renderResult(s, a) {
   const hasScore = s.finalGrade?.score !== undefined && a?.totalPoints !== undefined;
-  const scoreLine = hasScore ? `${s.finalGrade.score} / ${a.totalPoints}` : "Graded";
+  const scoreLine = hasScore ? `${esc(String(s.finalGrade.score))} / ${esc(String(a.totalPoints))}` : "Graded";
   const note = penaltyNote(a?.totalPoints, s.returnCount);
   return `<div class="card"><p><strong>${scoreLine}</strong></p>${note ? `<p class="muted" data-cap-note>${note}</p>` : ""}<p>${esc(s.finalGrade?.feedback || "")}</p></div>`;
 }
@@ -2144,10 +2144,10 @@ function renderQuizIntro(assignmentId, a) {
   const secs = a.quiz?.secondsPerItem || 60;
   return `
     <div class="quiz-intro">
-      <p><strong>&#128221; Quiz · ${n} items · about ${Math.ceil((n * secs) / 60)} minutes</strong></p>
+      <p><strong>&#128221; Quiz · ${esc(n)} items · about ${Math.ceil((n * secs) / 60)} minutes</strong></p>
       <ul class="quiz-rules">
         <li>One question at a time. <strong>You can't go back.</strong></li>
-        <li>You have <strong>${secs} seconds</strong> for each item.</li>
+        <li>You have <strong>${esc(secs)} seconds</strong> for each item.</li>
         <li>Leaving this screen (opening another app or tab) is <strong>recorded and shown to your teacher</strong>.</li>
         <li>${quizFullscreenSupported() ? "The quiz runs in <strong>full screen</strong>. Leaving full screen, switching apps, or pressing the screenshot key" : "Switching apps or pressing the screenshot key"} counts as a <strong>breach</strong> - <strong>${QUIZ_BREACH_LIMIT} breaches submits your quiz automatically</strong>.</li>
         <li>You can take it <strong>only once</strong>. Make sure your internet is stable first.</li>
