@@ -493,6 +493,11 @@ describe("enrollments: self-enroll + limited self-edit", () => {
     const db = ctxFor("student1", "s1@x.com");
     await assertFails(setDoc(doc(db, "enrollments", "secA_student1"), enr({ manualScores: { termExam: 100 } })));
   });
+  it("refuses an enrollment with an id field, and accepts it without one", async () => {
+    const db = ctxFor("student1", "s1@x.com");
+    await assertFails(setDoc(doc(db, "enrollments", "secA_student1"), enr({ id: "other" })));
+    await assertSucceeds(setDoc(doc(db, "enrollments", "secA_student1"), enr()));
+  });
   it("approved is allowed only when the teacher invited this exact email to this section", async () => {
     await testEnv.withSecurityRulesDisabled(async (ctx) => {
       await setDoc(doc(ctx.firestore(), "invites", "secA_s1@x.com"), {
@@ -997,6 +1002,11 @@ describe("quiz: started first, handed in once", () => {
     await quizAsg({ dueDate: phDate(-2) });
     await assertFails(setDoc(attemptRef(), attempt()));
     await quizAsg({ dueDate: phDate(0) });
+    await assertSucceeds(setDoc(attemptRef(), attempt()));
+  });
+  it("refuses a start record with an id field, and accepts it without one", async () => {
+    await quizAsg();
+    await assertFails(setDoc(attemptRef(), attempt({ id: "other" })));
     await assertSucceeds(setDoc(attemptRef(), attempt()));
   });
   it("start works with an old random-id enrollment", async () => {

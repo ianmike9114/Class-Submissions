@@ -319,6 +319,11 @@ const FIELDS = new Set(["title", "subjectName", "sectionName", "teacherName", "n
   "studentName", "studentEmail", "email", "teacher", "section", "subject",
   // Numbers as stored: the value in the database may be any type.
   "totalPoints", "secondsPerItem", "questionCount", "drawCount", "score", "examMax", "manualExams", "manualScores"]);
+// Document ids (and fields that hold one) are stored values too: any x.id,
+// x.sectionId, x.studentUID, x.status, or a bare id variable. A bare id name is
+// reported even when its value is known, since it may come from a data- attribute.
+const ID_PROPERTY = /^(id|status|studentUID)$|Id$/;
+const ID_NAME = /^(id|target)$|Id$|UID$/;
 // Objects whose entries (map[key]) are such numbers.
 const NUMBER_MAPS = new Set(["examMax", "manualExams", "manualScores"]);
 // Calls that hand back a stored number as it is.
@@ -338,6 +343,8 @@ function rawFields(file, code = src(file)) {
   const isFunction = (n) => /Function/.test(n.type);
   // Each name's values, per enclosing function (const x = ..., x += ..., x.push(...)).
   const scopes = [];
+  // `[data-x="${id}"]` handed to querySelector is a selector, not markup.
+  const selectors = new Set();
   (function collect(n, chain) {
     const next = isFunction(n) ? [...chain, new Map()] : chain;
     const add = (id, value) => {
@@ -349,8 +356,11 @@ function rawFields(file, code = src(file)) {
     if (n.type === "CallExpression" && n.callee.property?.name === "push" && n.callee.object.type === "Identifier") {
       n.arguments.forEach((v) => add(n.callee.object.name, v));
     }
+    if (n.type === "CallExpression" && /^(querySelector(All)?|matches|closest)$/.test(n.callee.property?.name)) {
+      n.arguments.forEach((v) => selectors.add(v));
+    }
     const roots = [];
-    if (n.type === "TemplateLiteral" && n.quasis.some((q) => /<\/?[a-zA-Z]|="/.test(q.value.raw))) roots.push(...n.expressions);
+    if (n.type === "TemplateLiteral" && !selectors.has(n) && n.quasis.some((q) => /<\/?[a-zA-Z]|="/.test(q.value.raw))) roots.push(...n.expressions);
     if (n.type === "AssignmentExpression" && /\.(inner|outer)HTML$/.test(text(n.left))) roots.push(n.right);
     if (n.type === "CallExpression" && /insertAdjacentHTML$/.test(text(n.callee))) roots.push(n.arguments[1]);
     if (n.type === "FunctionDeclaration" && HTML_BUILDERS.has(n.id.name)) {
@@ -388,7 +398,7 @@ function rawFields(file, code = src(file)) {
       case "MemberExpression":
         // x.dataset.name is the name of a data- attribute, not a stored value.
         if (n.object.property?.name === "dataset" && NUMBER_MAPS.has(n.property.name)) break;
-        if (n.computed ? isNumberMap(n.object, chain) : FIELDS.has(n.property.name)) report(n);
+        if (n.computed ? isNumberMap(n.object, chain) : FIELDS.has(n.property.name) || ID_PROPERTY.test(n.property.name)) report(n);
         break;
       case "ArrowFunctionExpression":
       case "FunctionExpression":
@@ -407,6 +417,7 @@ function rawFields(file, code = src(file)) {
         break;
       }
       case "Identifier": {
+        if (ID_NAME.test(n.name)) { report(n); break; }
         const at = chain.findLastIndex((m) => m.has(n.name));
         if (at >= 0) {
           for (const value of chain[at].get(n.name)) {
@@ -430,7 +441,7 @@ describe("no typed field goes into markup unescaped", () => {
       rows.push(a.lesson);
       list.innerHTML = rows.join("");
       const meta = [a.dueDate ? \`Due \${a.dueDate}\` : ""].join("");
-      box.innerHTML = \`<b>\${a.title || "-"}</b><i>\${meta}</i><u>\${esc(a.name)}</u>\${d.id}\`;
+      box.innerHTML = \`<b>\${a.title || "-"}</b><i>\${meta}</i><u>\${esc(a.name)}</u>\${d.key}\`;
       note.textContent = \`\${a.sectionName}\`;
     }`);
     expect(bad.map((b) => b.split(" ")[1]).sort()).toEqual(["a.dueDate", "a.lesson", "a.title"]);
@@ -447,6 +458,16 @@ describe("no typed field goes into markup unescaped", () => {
     }`);
     expect(bad.map((b) => b.slice(b.indexOf(" ") + 1)).sort())
       .toEqual(["a.quiz?.drawCount", "a?.totalPoints", "examMax[ex.key]", "quizCount(a)", "s.finalGrade?.score", "scores[ex.key]"]);
+  });
+
+  it("the guard also follows ids, and leaves selectors alone", () => {
+    const bad = rawFields("x.js", `function f(d, s, id) {
+      const listId = d.dataset.list;
+      box.innerHTML = \`<b data-a="\${d.id}" data-b="\${s.studentUID}" class="status-\${s.status}" id="x-\${listId}">\${id}\${esc(d.id)}</b>\`;
+      box.querySelector(\`[data-a="\${d.id}"]\`);
+    }`);
+    expect(bad.map((b) => b.slice(b.indexOf(" ") + 1)).sort())
+      .toEqual(["d.id", "id", "listId", "s.status", "s.studentUID"]);
   });
 
   it.each(["student.js", "teacher.js"])("%s", (file) => {
