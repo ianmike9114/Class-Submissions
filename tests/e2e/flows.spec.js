@@ -6,7 +6,9 @@
 
 import { test, expect } from "@playwright/test";
 import { doc, setDoc, updateDoc, getDoc, collection, getDocs } from "firebase/firestore";
-import { testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin } from "./helpers.js";
+import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
+import { readFileSync } from "node:fs";
+import { PROJECT, testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin, useTestAdmins, seedDocs, readDoc } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
 const TEACHER2 = "teacher.two@test.com";
@@ -1122,4 +1124,343 @@ test("old random-id enrollment and a slow phone clock: submit, quiz, and graded 
     return link;
   }).toContain("oldDocFixed");
   expect(errors, errors.join(" | ")).toEqual([]);
+});
+
+// ---------- automatic Week > Day order (sections/{id}.autoOrder) ----------
+const OWNER = "owner.fake@test.com"; // stands in for ADMIN_EMAIL on the emulator
+const SECTION = "sections/order-sec";
+const post = (title, lesson, createdAt, extra = {}) => ({
+  sectionId: "order-sec", ownerEmail: OWNER, title, lesson, createdAt, type: "material", ...extra,
+});
+
+async function openAs(browser, email, name, options = {}) {
+  await allowSuperAdminInRules(OWNER, SUPER);
+  const ctx = await browser.newContext({ serviceWorkers: "block", ...options });
+  const p = await ctx.newPage();
+  await blockProduction(p);
+  await useTestAdmins(p, OWNER, SUPER);
+  const errors = trackPageErrors(p);
+  const messages = [];
+  const answers = []; // queued replies for prompt()
+  p.on("dialog", (d) => { messages.push(d.message()); d.accept(d.type() === "prompt" ? answers.shift() : undefined); });
+  await signIn(p, email, name);
+  return { ctx, p, errors, messages, answers };
+}
+
+async function openSectionPage(p, subject) {
+  await p.waitForURL(/teacher\.html/);
+  await p.locator("#subjects-list .card", { hasText: subject }).locator("[data-open]").click();
+  await p.locator("#sections-list [data-open]").first().click();
+  await expect(p.locator("#assignments-list .assign-row").first()).toBeAttached();
+}
+
+const openTopics = (p) => p.locator("#view-section summary", { hasText: "Topics" }).click();
+const groupNames = (p) => p.locator("#assignments-list .assign-group-name");
+const topicNames = (p) => p.locator("#topics-panel .topic-name");
+
+test("automatic order: the teacher page sorts topics and posts, and unticking restores it", async ({ browser }) => {
+  await seedDocs({
+    "subjects/order-sub": { name: "E2E Order", gradeLevel: "Grade 10", schoolYear: "2026-2027", term: "Term 2", archived: false, ownerEmail: OWNER, ownerName: "Owner Fake" },
+    [SECTION]: { subjectId: "order-sub", sectionName: "Order Section", ownerEmail: OWNER, topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3"] },
+    "assignments/order-a": post("Post A", "Week 2 Day 1", 1000),
+    "assignments/order-b": post("Post B", "Week 10", 2000),
+    "assignments/order-c": post("Post C", "Week 1 Day 3", 3000),
+  });
+  const { ctx, p, errors } = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(p, "E2E Order");
+  const newestFirst = ["Week 1 Day 3", "Week 10", "Week 2 Day 1"];
+  const byWeek = ["Week 1 Day 3", "Week 2 Day 1", "Week 10"];
+  await expect(groupNames(p)).toHaveText(newestFirst);
+  await openTopics(p);
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 10", "Week 1 Day 3"]);
+  await expect(p.locator("#topics-panel [data-topic-up]")).toHaveCount(3);
+
+  await p.locator("#auto-order").check();
+  await expect(groupNames(p)).toHaveText(byWeek);
+  await expect(topicNames(p)).toHaveText(byWeek);
+  await expect(p.locator("#topics-panel [data-topic-up], #topics-panel [data-topic-down]")).toHaveCount(0);
+  await expect(p.locator("#topics-panel [data-topic-rename]")).toHaveCount(3);
+  await expect(p.locator("#topics-hint")).toContainText("by week, then day");
+  await expect.poll(async () => (await readDoc(SECTION)).autoOrder).toBe(true);
+  expect((await readDoc(SECTION)).topics).toEqual(["Week 2 Day 1", "Week 10", "Week 1 Day 3"]);
+  await expect(p.locator("#assignments-list .assign-row")).toHaveCount(3);
+
+  // The group with the newest post opens, wherever it sorts.
+  await seedDocs({ "assignments/order-d": post("Post D", "Week 2 Day 1", 4000) });
+  await p.reload(); // the page restores the open section by itself
+  await expect(groupNames(p)).toHaveText(byWeek);
+  await expect(p.locator("#assignments-list details.assign-group[open] .assign-group-name")).toHaveText(["Week 2 Day 1"]);
+
+  await openTopics(p);
+  await expect(p.locator("#auto-order")).toBeChecked();
+  await p.locator("#auto-order").uncheck();
+  await expect(groupNames(p)).toHaveText(["Week 2 Day 1", "Week 1 Day 3", "Week 10"]); // newest first again
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 10", "Week 1 Day 3"]);
+  await expect(p.locator("#assignments-list .assign-row")).toHaveCount(4);
+  await expect.poll(async () => (await readDoc(SECTION)).autoOrder).toBe(false);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("topic edits keep what another writer added after the page opened", async ({ browser }) => {
+  await seedDocs({ [SECTION]: { autoOrder: false, topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3"] } });
+  const { ctx, p, errors, answers } = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(p, "E2E Order");
+  await openTopics(p);
+  await expect(topicNames(p)).toHaveCount(3);
+
+  await seedDocs({ [SECTION]: { topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic"] } });
+  await p.fill("#new-topic-name", "Week 11");
+  await p.locator("#add-topic-form button[type=submit]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic", "Week 11"]);
+  expect((await readDoc(SECTION)).topics).toEqual(["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic", "Week 11"]);
+
+  await seedDocs({ [SECTION]: { topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic", "Week 11", "Late Topic"] } });
+  answers.push("Week 12");
+  await p.locator(".topic-row", { hasText: "Week 10" }).locator("[data-topic-rename]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Agent Topic", "Week 11", "Late Topic"]);
+  await expect.poll(async () => (await readDoc("assignments/order-b")).lesson).toBe("Week 12");
+
+  await p.locator(".topic-row", { hasText: "Week 11" }).locator("[data-topic-del]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Agent Topic", "Late Topic"]);
+  await p.locator(".topic-row", { hasText: "Late Topic" }).locator("[data-topic-up]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Late Topic", "Agent Topic"]);
+  expect((await readDoc(SECTION)).topics).toEqual(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Late Topic", "Agent Topic"]);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("a refused topic save says so and shows the stored list", async ({ browser }) => {
+  const { ctx, p, errors, messages } = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(p, "E2E Order");
+  await openTopics(p);
+  const stored = (await readDoc(SECTION)).topics;
+  await expect(topicNames(p)).toHaveText(stored);
+  await initializeTestEnvironment({ projectId: PROJECT, firestore: { host: "127.0.0.1", port: 8080, rules: readFileSync("firestore.rules", "utf8").replace("allow update: if canActAsOwner(resource.data)\n                    && keepsOrDrops", "allow update: if false\n                    && keepsOrDrops") } });
+  await p.fill("#new-topic-name", "Refused Topic");
+  await p.locator("#add-topic-form button[type=submit]").click();
+  await expect.poll(() => messages.join(" | ")).toContain("Couldn't save the topic");
+  await expect(topicNames(p)).toHaveText(stored);
+  await expect(p.locator("#new-topic-name")).toHaveValue("Refused Topic");
+  await p.locator("#auto-order").click();
+  await expect.poll(() => messages.join(" | ")).toContain("Couldn't change the order setting");
+  await expect(p.locator("#auto-order")).not.toBeChecked();
+  await allowSuperAdminInRules(OWNER, SUPER);
+  expect((await readDoc(SECTION)).topics).toEqual(stored);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("only the owner, viewing their own classes, sees the automatic order checkbox", async ({ browser }) => {
+  await seedDocs({
+    "subjects/super-sub": { name: "E2E Super", gradeLevel: "Grade 11", schoolYear: "2026-2027", term: "Term 2", archived: false, ownerEmail: SUPER, ownerName: "Admin Fake" },
+    "sections/super-sec": { subjectId: "super-sub", sectionName: "Super Section", ownerEmail: SUPER },
+    "assignments/super-a": { sectionId: "super-sec", ownerEmail: SUPER, title: "Super Post", lesson: "Week 1", createdAt: 1000, type: "material" },
+  });
+  const hidden = async (p) => {
+    await openTopics(p);
+    await expect(p.locator("#topics-panel")).toBeVisible();
+    await expect(p.locator("#auto-order-row")).toBeHidden();
+  };
+
+  const teacher = await openAs(browser, TEACHER, "Teacher One");
+  await openSectionPage(teacher.p, "E2E Philosophy");
+  await hidden(teacher.p);
+  await teacher.ctx.close();
+
+  const second = await openAs(browser, SUPER, "Admin Fake");
+  await openSectionPage(second.p, "E2E Super");
+  await hidden(second.p);
+  await second.ctx.close();
+
+  const owner = await openAs(browser, OWNER, "Owner Fake");
+  await owner.p.waitForURL(/teacher\.html/);
+  await owner.p.locator("#view-as-picker").selectOption(TEACHER);
+  await openSectionPage(owner.p, "E2E Philosophy");
+  await hidden(owner.p);
+  // A reload forgets "view as" but reopens the same section.
+  await owner.p.reload();
+  await expect(owner.p.locator("#view-section-name, #section-view-name").first()).toBeVisible();
+  await expect(owner.p.locator("#assignments-list .assign-row").first()).toBeVisible();
+  await hidden(owner.p);
+  expect(owner.errors, owner.errors.join(" | ")).toEqual([]);
+  await owner.ctx.close();
+});
+
+// ---------- learner outline: Week > Day (every shown section has autoOrder) ----------
+// A new learner approved into the given classes: {sectionId: {subject, autoOrder, topics}}.
+async function learnerIn(browser, key, classes, docs = {}, options = {}) {
+  const email = `${key}@test.com`;
+  const s = await openAs(browser, email, "Learner Sample", options);
+  await s.p.waitForURL(/student\.html/);
+  const uid = await s.p.evaluate(async () => {
+    const { auth } = await import("/js/firebase-config.js");
+    await auth.authStateReady();
+    return auth.currentUser.uid;
+  });
+  const seed = {};
+  for (const [id, c] of Object.entries(classes)) {
+    seed[`subjects/${id}-sub`] = { name: c.subject, gradeLevel: "Grade 10", schoolYear: "2026-2027", term: "Term 2", archived: false, ownerEmail: OWNER, ownerName: "Owner Fake" };
+    seed[`sections/${id}`] = { subjectId: `${id}-sub`, sectionName: `Section ${id}`, ownerEmail: OWNER, topics: c.topics || [], autoOrder: c.autoOrder === true };
+    seed[`enrollments/${id}_${uid}`] = { studentUID: uid, studentName: "Learner Sample", studentEmail: email, subjectId: `${id}-sub`, subjectName: c.subject, teacherName: "Owner Fake", sectionId: id, sectionName: `Section ${id}`, ownerEmail: OWNER, status: "approved", seen: true };
+  }
+  for (const [path, data] of Object.entries(docs)) seed[path] = typeof data === "function" ? data(uid) : data;
+  await seedDocs(seed);
+  await s.p.reload();
+  await expect(s.p.locator(".outline-subject").first()).toBeAttached({ timeout: 15000 });
+  return { ...s, uid };
+}
+
+const item = (sectionId, title, lesson, createdAt, extra = {}) => ({ sectionId, ownerEmail: OWNER, title, lesson, createdAt, type: "material", ...extra });
+const work = (sectionId, title, lesson, createdAt, dueDate) => item(sectionId, title, lesson, createdAt, { type: "assignment", totalPoints: 10, dueDate, component: "written", allowedFileTypes: "any" });
+const threePosts = (id) => ({
+  [`assignments/${id}-a`]: item(id, "Post A", "Week 2 Day 1", 1000),
+  [`assignments/${id}-b`]: item(id, "Post B", "Week 10", 2000),
+  [`assignments/${id}-c`]: item(id, "Post C", "Week 1 Day 3", 3000),
+});
+const stored = ["Week 2 Day 1", "Week 10", "Week 1 Day 3"];
+
+async function openOutline(p, subject) {
+  const outline = p.locator("#course-outline");
+  if (!(await outline.evaluate((d) => d.open))) await outline.locator("> summary").click();
+  const group = p.locator(`.outline-subject[data-subject="${subject}"]`);
+  if (!(await group.evaluate((d) => d.open))) await group.locator("> summary").click();
+  return group;
+}
+const week = (group, n) => group.locator(`.outline-week[data-week="${n}"]`);
+const isOpen = (locator) => locator.evaluate((d) => d.open);
+const titles = (group) => group.locator(".outline-item-title");
+
+for (const [label, viewport] of [["desktop", { width: 1280, height: 800 }], ["a 375px phone", { width: 375, height: 740 }]]) {
+  test(`learner outline on ${label}: weeks and days in order, Next follows it`, async ({ browser }) => {
+    const id = `out-${viewport.width}`;
+    const { ctx, p, errors } = await learnerIn(browser, id, { [id]: { subject: "E2E Outline", autoOrder: true, topics: stored } }, threePosts(id), { viewport });
+    const group = await openOutline(p, "E2E Outline");
+    await expect(titles(group)).toHaveText(["Post C", "Post A", "Post B"]);
+    await expect(group.locator(".outline-week-title")).toHaveText(["Week 1", "Week 2", "Week 10"]);
+    await expect(week(group, 1).locator(".outline-lesson-head span").first()).toHaveText("Week 1 Day 3");
+    await expect(week(group, 10).locator(".outline-lesson")).toHaveCount(0); // one dayless topic is drawn once
+    expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await group.locator(".outline-item", { hasText: "Post C" }).click();
+    await p.locator("[data-nav-next]").click();
+    await expect(p.locator(".card.is-open")).toContainText("Post A");
+    expect(errors, errors.join(" | ")).toEqual([]);
+    await ctx.close();
+  });
+}
+
+test("learner outline: search opens a closed week and closes it again", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "seek", { seek: { subject: "E2E Seek", autoOrder: true } }, threePosts("seek"));
+  const group = await openOutline(p, "E2E Seek");
+  await week(group, 2).locator("> summary").click();
+  expect(await isOpen(week(group, 2))).toBe(false);
+  await p.fill("#assignment-search", "Post A");
+  await expect(group.locator(".outline-item", { hasText: "Post A" })).toBeVisible();
+  await expect(week(group, 10)).toBeHidden();
+  await group.locator(".outline-item", { hasText: "Post A" }).click(); // on a phone this collapses the outline; desktop keeps it
+  await p.fill("#assignment-search", "");
+  await expect(week(group, 10)).toBeVisible();
+  expect(await isOpen(week(group, 2))).toBe(true); // holds the lesson just opened
+  expect(await isOpen(week(group, 10))).toBe(true);
+  await ctx.close();
+});
+
+test("learner outline: a class without automatic order keeps the old order", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "plain", { plain: { subject: "E2E Plain", topics: stored } }, threePosts("plain"));
+  const group = await openOutline(p, "E2E Plain");
+  await expect(titles(group)).toHaveText(["Post A", "Post B", "Post C"]);
+  await expect(group.locator(".outline-week")).toHaveCount(0);
+  await expect(group.locator("details.outline-lesson")).toHaveCount(3);
+  await ctx.close();
+});
+
+test("learner outline: two classes with one subject name, only one automatic, keep the old order", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "twin", {
+    "twin-a": { subject: "E2E Twin", autoOrder: true, topics: ["Week 10"] },
+    "twin-b": { subject: "E2E Twin", topics: ["Week 1"] },
+  }, {
+    "assignments/twin-1": item("twin-a", "Twin Ten", "Week 10", 1000),
+    "assignments/twin-2": item("twin-b", "Twin One", "Week 1", 2000),
+  });
+  const group = await openOutline(p, "E2E Twin");
+  await expect(group.locator(".outline-week")).toHaveCount(0);
+  await expect(titles(group)).toHaveText(["Twin Ten", "Twin One"]);
+  await ctx.close();
+});
+
+test("learner outline: weeks with work to do start open and stay as the learner left them", async ({ browser }) => {
+  const { ctx, p, errors } = await learnerIn(browser, "todo", { todo: { subject: "E2E Todo", autoOrder: true } }, {
+    "assignments/todo-1": work("todo", "Returned Work", "Week 1", 1000, "2020-01-10"),
+    "assignments/todo-2": work("todo", "Old Missing", "Week 2", 2000, "2020-01-17"),
+    "assignments/todo-3": work("todo", "This Week", "Week 3", 3000, "2099-01-01"),
+    "submissions/todo-sub": (uid) => ({ studentUID: uid, studentName: "Learner Sample", assignmentId: "todo-1", sectionId: "todo", ownerEmail: OWNER, status: "returned", finalGrade: { feedback: "Fix it" }, link: "https://docs.google.com/document/d/x/edit" }),
+  });
+  const group = await openOutline(p, "E2E Todo");
+  expect(await isOpen(week(group, 1))).toBe(true);
+  expect(await isOpen(week(group, 2))).toBe(false);
+  expect(await isOpen(week(group, 3))).toBe(true);
+  await week(group, 2).locator("> summary").click();
+  await week(group, 3).locator("> summary").click();
+
+  await seedDocs({
+    "assignments/todo-4": work("todo", "Fresh Post", "Week 4", 4000, "2099-01-01"),
+    "sections/todo": { assignmentsVersion: Date.now() },
+  });
+  await expect(p.locator('.outline-item[data-title="Fresh Post"]')).toBeAttached({ timeout: 15000 });
+  const after = await openOutline(p, "E2E Todo");
+  expect(await isOpen(week(after, 2))).toBe(true);
+  expect(await isOpen(week(after, 3))).toBe(false);
+  expect(await isOpen(week(after, 4))).toBe(true);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("learner outline: with nothing left to do only the last week starts open", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "done", { done: { subject: "E2E Done", autoOrder: true } }, {
+    "assignments/done-1": work("done", "Old One", "Week 1", 1000, "2020-01-10"),
+    "assignments/done-2": work("done", "Old Two", "Week 2", 2000, "2020-01-17"),
+  });
+  const group = await openOutline(p, "E2E Done");
+  expect(await isOpen(week(group, 1))).toBe(false);
+  expect(await isOpen(week(group, 2))).toBe(true);
+  await ctx.close();
+});
+
+test("unlisted topics of one week show in the same order to the owner and the learner", async ({ browser }) => {
+  // Document ids run against posting order, and neither topic is in the list.
+  const { ctx, p } = await learnerIn(browser, "same", { same: { subject: "E2E Same", autoOrder: true } }, {
+    "assignments/same-z": item("same", "Older", "Week 5", 1000),
+    "assignments/same-a": item("same", "Newer", "Week 5 - Module 5", 2000),
+  });
+  const expected = ["Week 5", "Week 5 - Module 5"];
+  const group = await openOutline(p, "E2E Same");
+  await expect(group.locator(".outline-lesson-head span:first-child")).toHaveText(expected);
+  await ctx.close();
+  const owner = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(owner.p, "E2E Same");
+  await expect(groupNames(owner.p)).toHaveText(expected);
+  await owner.ctx.close();
+});
+
+test("a topic name with no spaces wraps on a 375px phone, on both pages", async ({ browser }) => {
+  const long = "Week_1_" + "inventory_management_system_".repeat(3) + "final";
+  const viewport = { width: 375, height: 740 };
+  const pageWidth = (p) => p.evaluate(() => document.documentElement.scrollWidth);
+  const fits = (locator) => locator.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth);
+  const { ctx, p, uid } = await learnerIn(browser, "wrap", { wrap: { subject: "E2E Wrap", autoOrder: true } }, {
+    "assignments/wrap-1": item("wrap", "Long One", long, 1000),
+    "assignments/wrap-2": item("wrap", "Short One", "Week 1", 2000),
+  }, { viewport });
+  expect(uid).toBeTruthy();
+  const group = await openOutline(p, "E2E Wrap");
+  const head = group.locator(".outline-lesson-head", { hasText: long });
+  await expect(head).toBeVisible();
+  expect(await fits(head)).toBe(true);
+  expect(await pageWidth(p)).toBeLessThanOrEqual(viewport.width);
+  await ctx.close();
+  const owner = await openAs(browser, OWNER, "Owner Fake", { viewport });
+  await openSectionPage(owner.p, "E2E Wrap");
+  await expect(groupNames(owner.p).filter({ hasText: long })).toBeVisible();
+  expect(await pageWidth(owner.p)).toBeLessThanOrEqual(viewport.width);
+  await owner.ctx.close();
 });

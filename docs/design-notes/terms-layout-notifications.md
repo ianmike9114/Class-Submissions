@@ -52,9 +52,27 @@ when needed. Read before editing this area; add new notes for this area here.
   short due date and one status chip per item (`renderOutline()`/`itemStatus()`),
   and the empty detail pane shows **Up next** (`renderUpNext()`). Student `main` is
   1180px wide (`body.student-page`). Teacher section assignments (`loadAssignments()`)
-  are grouped by lesson in `state.topics` order, as compact `.assign-row`s with one
+  are grouped by lesson, newest first (week order with automatic order, below), as compact `.assign-row`s with one
   primary button and Share/Copy/Delete in a `⋯` menu. Styles: bottom block of
   `css/style.css`. See `lms-layout-expert` skill.
+- **Automatic Week > Day order (`sections/{id}.autoOrder`).** Opt-in per
+  class; missing or `false` means the old order. The checkbox "Sort by week and
+  day automatically" (Topics card) shows only when the signed-in account is
+  `ADMIN_EMAIL` **and** `viewAsEmail` is that same account: not to granted
+  teachers, the second super admin, or while viewing another teacher. To turn it
+  off, untick it; it writes only `autoOrder`, so no post or topic changes.
+  `js/topic-order.js` reads "Week N Day M" from topic names (weeks, then days;
+  names without a week after them; "General" last). Teacher page: topics and
+  post groups follow that order, the Move arrows are hidden, and the group with
+  the newest post opens. Student page: a subject name gets the Week level only
+  when **every** class shown under that name has `autoOrder` (the outline groups
+  by name). Weeks with returned work, work not yet past due or unread materials
+  start open (else the last week); the learner's own open/close choices survive
+  live redraws. No extra reads and no rules change.
+- **Topic saves never replace the list from memory.** `saveTopics(op)` in
+  `js/teacher.js` is a transaction that applies one add, delete, rename or move
+  (by name, `applyTopicOp`) to the stored list, so a topic the module agent
+  added while the page was open is kept.
 - **`css/style.css` had zero `@media` queries until mobile-layout fix
   below** — most of app tolerated narrow screens by accident
   (inputs/selects/textareas globally full-width, `.card`/`main` no fixed

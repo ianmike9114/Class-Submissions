@@ -2,7 +2,7 @@ import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig, singleFlight, isHttpUrl } from "./shared.js?v=5";
 import { guardPage, signOutUser } from "./auth.js?v=12";
 import {
-  collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, orderBy, limit, serverTimestamp, increment,
+  collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, orderBy, limit, serverTimestamp, increment, runTransaction,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
@@ -19,6 +19,7 @@ import { toEmbedUrl, toPrintUrl, openInChromeButton, wireOpenInChromeButtons, ex
 import { loadWorkbook, readExamScores, pickBestSheet } from "./class-record.js?v=2";
 import { runCode } from "./runner.js?v=1";
 import { loadBank, weeksOf, toAssignmentFields } from "./activity-bank.js?v=1";
+import { sortTopics, applyTopicOp, byFirstPost } from "./topic-order.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
 import { setScreenshotBlock } from "./app-bridge.js?v=4";
@@ -42,7 +43,7 @@ const AI_CHECK_ENABLED = false;
 const CODE_GEN_ENABLED = true;
 const GEMINI_KEY_NEEDED = AI_CHECK_ENABLED || CODE_GEN_ENABLED;
 
-const state = { subjectId: null, sectionId: null, assignmentId: null, subjectName: null, subjectOwnerName: null, viewAsEmail: null, topics: [] };
+const state = { subjectId: null, sectionId: null, assignmentId: null, subjectName: null, subjectOwnerName: null, viewAsEmail: null, topics: [], autoOrder: false };
 let currentUser = null;
 
 // xlsx/qrcodejs/jszip used to be eager <script> tags in teacher.html,
@@ -2580,6 +2581,11 @@ async function openSection(sectionId) {
   state.sectionName = section.sectionName;
   // Managed, ordered topics for this section (groups the student outline).
   state.topics = Array.isArray(section.topics) ? section.topics.slice() : [];
+  state.autoOrder = section.autoOrder === true;
+  // Only the primary owner, on their own class, may switch it. The owner check
+  // is needed too: a reload reopens a viewed teacher's class as "My Classes".
+  el("auto-order-row").classList.toggle("hidden", !(currentUser.email === ADMIN_EMAIL
+    && state.viewAsEmail === ADMIN_EMAIL && (section.ownerEmail || ADMIN_EMAIL) === ADMIN_EMAIL));
   renderTopicsPanel();
   refreshLessonSelects();
 
@@ -2629,8 +2635,9 @@ function isImageDataUrl(u) { return /^data:image\//i.test(String(u || "")); }
 // and (so an edit never loses a legacy value) the current value if unlisted.
 function topicOptionsHtml(current) {
   const cur = current || "";
-  const names = state.topics.slice();
+  let names = state.topics.slice();
   if (cur && !names.includes(cur)) names.push(cur);
+  if (state.autoOrder) names = sortTopics(names, state.topics);
   return `<option value="">— No topic (General) —</option>` +
     names.map((t) => `<option value="${escAttr(t)}"${t === cur ? " selected" : ""}>${escAttr(t)}</option>`).join("");
 }
@@ -2639,70 +2646,113 @@ function refreshLessonSelects() {
   const e = el("edit-assignment-lesson"); if (e) e.innerHTML = topicOptionsHtml(e.value);
 }
 
-async function saveTopics() {
-  await updateDoc(doc(db, "sections", state.sectionId), { topics: state.topics });
-  renderTopicsPanel();
-  refreshLessonSelects();
+// Applies one change to the list as it is stored NOW, not as this page loaded
+// it: the module agent (or another tab) may have added topics since. Returns
+// the saved list, or null when it could not be saved.
+async function saveTopics(op) {
+  const sectionId = state.sectionId;
+  const ref = doc(db, "sections", sectionId);
+  let topics = null;
+  try {
+    topics = await runTransaction(db, async (tx) => {
+      const next = applyTopicOp((await tx.get(ref)).data().topics, op);
+      tx.update(ref, { topics: next });
+      return next;
+    });
+  } catch (err) {
+    console.error("topic save failed:", err);
+    alert("Couldn't save the topic: " + friendlyError(err));
+  }
+  if (topics) invalidateStructure();
+  const shown = topics || await getDoc(ref).then((s) => s.data().topics || []).catch(() => state.topics);
+  if (state.sectionId === sectionId) {
+    state.topics = shown;
+    renderTopicsPanel();
+    refreshLessonSelects();
+  }
+  return topics;
 }
 
 function renderTopicsPanel() {
   const panel = el("topics-panel");
   if (!panel) return;
-  if (state.topics.length === 0) {
+  const auto = state.autoOrder;
+  el("auto-order").checked = auto;
+  el("topics-hint").textContent = auto
+    ? "Topics are listed by week, then day. Names without a week number stay after the weeks."
+    : "Topics group your posts in the student's course outline, in the order below. Use the arrows to reorder.";
+  const shown = auto ? sortTopics(state.topics, state.topics) : state.topics;
+  if (shown.length === 0) {
     panel.innerHTML = '<p class="muted">No topics yet. Add one below — posts without a topic fall under "General".</p>';
     return;
   }
-  panel.innerHTML = state.topics.map((t, i) => `
+  panel.innerHTML = shown.map((t, i) => `
     <div class="topic-row">
       <span class="topic-name">${escAttr(t)}</span>
       <span class="topic-actions">
-        <button type="button" class="secondary" data-topic-up="${i}"${i === 0 ? " disabled" : ""} title="Move up" aria-label="Move up">&#8593;</button>
-        <button type="button" class="secondary" data-topic-down="${i}"${i === state.topics.length - 1 ? " disabled" : ""} title="Move down" aria-label="Move down">&#8595;</button>
+        ${auto ? "" : `<button type="button" class="secondary" data-topic-up="${i}"${i === 0 ? " disabled" : ""} title="Move up" aria-label="Move up">&#8593;</button>
+        <button type="button" class="secondary" data-topic-down="${i}"${i === shown.length - 1 ? " disabled" : ""} title="Move down" aria-label="Move down">&#8595;</button>`}
         <button type="button" class="secondary" data-topic-rename="${i}">Rename</button>
         <button type="button" class="danger icon" data-topic-del="${i}" title="Remove topic" aria-label="Remove topic">&times;</button>
       </span>
     </div>`).join("");
-  panel.querySelectorAll("[data-topic-up]").forEach((b) => b.addEventListener("click", () => moveTopic(+b.dataset.topicUp, -1)));
-  panel.querySelectorAll("[data-topic-down]").forEach((b) => b.addEventListener("click", () => moveTopic(+b.dataset.topicDown, 1)));
-  panel.querySelectorAll("[data-topic-rename]").forEach((b) => b.addEventListener("click", () => renameTopic(+b.dataset.topicRename)));
-  panel.querySelectorAll("[data-topic-del]").forEach((b) => b.addEventListener("click", () => deleteTopic(+b.dataset.topicDel)));
+  panel.querySelectorAll("[data-topic-up]").forEach((b) => b.addEventListener("click", () => moveTopic(shown[+b.dataset.topicUp], -1)));
+  panel.querySelectorAll("[data-topic-down]").forEach((b) => b.addEventListener("click", () => moveTopic(shown[+b.dataset.topicDown], 1)));
+  panel.querySelectorAll("[data-topic-rename]").forEach((b) => b.addEventListener("click", () => renameTopic(shown[+b.dataset.topicRename])));
+  panel.querySelectorAll("[data-topic-del]").forEach((b) => b.addEventListener("click", () => deleteTopic(shown[+b.dataset.topicDel])));
 }
 
-function moveTopic(i, dir) {
-  const j = i + dir;
-  if (j < 0 || j >= state.topics.length) return;
-  [state.topics[i], state.topics[j]] = [state.topics[j], state.topics[i]];
-  saveTopics().then(() => loadAssignments());
+el("auto-order").addEventListener("change", async (e) => {
+  const sectionId = state.sectionId;
+  const autoOrder = e.target.checked;
+  try {
+    await updateDoc(doc(db, "sections", sectionId), { autoOrder });
+  } catch (err) {
+    console.error("auto order save failed:", err);
+    alert("Couldn't change the order setting: " + friendlyError(err));
+    e.target.checked = state.autoOrder;
+    return;
+  }
+  invalidateStructure();
+  if (state.sectionId !== sectionId) return;
+  state.autoOrder = autoOrder;
+  renderTopicsPanel();
+  refreshLessonSelects();
+  loadAssignments();
+});
+
+async function moveTopic(name, dir) {
+  if (await saveTopics({ type: "move", name, dir })) loadAssignments();
 }
 
-async function deleteTopic(i) {
-  const name = state.topics[i];
+async function deleteTopic(name) {
   if (!confirm(`Remove the topic "${name}" from the ordered list? Posts under it keep the label and still show — they just lose the managed order.`)) return;
-  state.topics.splice(i, 1);
-  await saveTopics();
+  await saveTopics({ type: "delete", name });
 }
 
-async function renameTopic(i) {
-  const oldName = state.topics[i];
+async function renameTopic(oldName) {
   const next = prompt(`Rename topic "${oldName}" to:`, oldName);
   if (next === null) return;
   const newName = next.trim();
   if (!newName || newName === oldName) return;
   if (state.topics.includes(newName)) { alert("A topic with that name already exists."); return; }
-  state.topics[i] = newName;
-  await saveTopics();
+  const sectionId = state.sectionId;
+  const saved = await saveTopics({ type: "rename", name: oldName, to: newName });
+  if (!saved) return;
+  // Unchanged when another writer removed the old name or took the new one.
+  if (!saved.includes(newName) || saved.includes(oldName)) { alert("The topic list changed elsewhere, so nothing was renamed."); return; }
   // Repoint every post that was under the old topic name to the new one.
-  const snap = await getDocs(query(collection(db, "assignments"), where("sectionId", "==", state.sectionId)));
+  const snap = await getDocs(query(collection(db, "assignments"), where("sectionId", "==", sectionId)));
   const targets = snap.docs.filter((d) => ownedByViewAs(d.data()) && (d.data().lesson || "") === oldName);
   await Promise.all(targets.map((d) => updateDoc(doc(db, "assignments", d.id), { lesson: newName })));
-  if (targets.length) await touchSection(state.sectionId, { changed: targets.map((d) => d.id) });
+  if (targets.length) await touchSection(sectionId, { changed: targets.map((d) => d.id) });
   loadAssignments();
 }
 
 async function addTopicInline(selectEl) {
   const name = (prompt("New topic name:") || "").trim();
   if (!name) return;
-  if (!state.topics.includes(name)) { state.topics.push(name); await saveTopics(); }
+  if (!state.topics.includes(name) && !(await saveTopics({ type: "add", name }))) return;
   selectEl.value = name;
 }
 
@@ -2711,9 +2761,7 @@ el("add-topic-form").addEventListener("submit", async (e) => {
   const name = el("new-topic-name").value.trim();
   if (!name) return;
   if (state.topics.includes(name)) { alert("That topic already exists."); return; }
-  state.topics.push(name);
-  el("new-topic-name").value = "";
-  await saveTopics();
+  if (await saveTopics({ type: "add", name })) el("new-topic-name").value = "";
 });
 el("assignment-lesson-add").addEventListener("click", () => addTopicInline(el("assignment-lesson")));
 el("edit-assignment-lesson-add").addEventListener("click", () => addTopicInline(el("edit-assignment-lesson")));
@@ -3251,8 +3299,12 @@ async function loadAssignments() {
       byLesson.get(lesson).push(d);
     });
   // Map keeps insertion order, and items were inserted newest-first, so each
-  // lesson's first-seen position already ranks it by its newest item.
-  const orderedLessons = [...byLesson.keys()];
+  // lesson's first-seen position already ranks it by its newest item. A
+  // section with automatic order lists them by week and day instead.
+  const newestLesson = byLesson.keys().next().value;
+  const orderedLessons = state.autoOrder
+    ? sortTopics(byFirstPost(byLesson, (d) => d.data().createdAt), state.topics)
+    : [...byLesson.keys()];
 
   // Only the newest lesson starts open; the teacher's own open/close choices
   // are remembered per section in localStorage (per-browser convenience only -
@@ -3331,13 +3383,13 @@ async function loadAssignments() {
     list.appendChild(qGroup);
   }
 
-  orderedLessons.forEach((lesson, i) => {
+  orderedLessons.forEach((lesson) => {
     const docs = byLesson.get(lesson);
     docs.forEach((d) => { assignmentTitles.set(d.id, d.data().title); assignmentData.set(d.id, d.data()); });
     const graded = docs.filter((d) => d.data().type !== "material").length;
     const group = document.createElement("details");
     group.className = "card assign-group";
-    group.open = typeof openState[lesson] === "boolean" ? openState[lesson] : i === 0;
+    group.open = typeof openState[lesson] === "boolean" ? openState[lesson] : lesson === newestLesson;
     group.innerHTML = `
       <summary class="assign-group-head">
         <strong class="assign-group-name">${escAttr(lesson)}</strong>

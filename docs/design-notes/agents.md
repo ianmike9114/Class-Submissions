@@ -9,6 +9,10 @@ Two on-command Claude Code agents for the teacher, backed by dev-only Node scrip
   same graded fields as the site: `totalPoints`, `component`, `dueDate`, `allowedFileTypes`,
   `uploadFolderLink`, `rubricReferenceLink`); `--kind material` for read-only posts (decided
   2026-11-16 after the live test: a material has no Submit button).
+  A non-empty `--lesson` is added to `sections/{id}.topics` (`arrayUnion`, so never doubled and
+  the order of other topics is kept). A dry run names the topic and writes nothing. If only that
+  step fails, the message says the post WAS made and must not be posted again. The lesson is
+  "Week N Day M"; the topic text goes in the title.
 - **Auto-Grader** (`lms-auto-grader` skill/agent): read the pending submissions of one
   assignment (Docs/PDF links and in-app photos), score them, publish grade + feedback.
   **Teacher's completion rule (decided 2026-11-16):** most work is handwritten worksheet photos and is

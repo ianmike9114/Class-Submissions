@@ -1,17 +1,20 @@
 // Create a "material" or a submittable "assignment" doc exactly as js/teacher.js:3652-3695 does,
 // then touchSection(). A material has no submit button; an assignment does.
+// A post's lesson is also added to sections/{id}.topics, so it sorts like a hand-made one.
+import { FieldValue } from "firebase-admin/firestore";
 import { keyFileIds, keyItems, loadKeyFile, postLeak, saveKey } from "./answer-key.mjs";
 import { db, assertOwned, OWNER_EMAIL, parseArgs, isMain } from "./admin.mjs";
 import { touchSection } from "./touch.mjs";
 
 const COMPONENTS = ["written", "performance"];
 const FILE_TYPES = ["document", "code", "image", "video"];
+const addTopic = (section, topic) => db.collection("sections").doc(section).update({ topics: FieldValue.arrayUnion(topic) });
 
 export async function postMaterial({
   section, title, link, lesson = "", instructions = "", allowDownload = false, protectFile = false,
   kind = "material", points, component = "written", due = "", fileTypes = "document",
   rubricLink = "", uploadLink = "", dryRun = false,
-  answerKey = "", noAnswerKey = false, saveKeyImpl = saveKey,
+  answerKey = "", noAnswerKey = false, saveKeyImpl = saveKey, addTopicImpl = addTopic,
 }) {
   if (!section || !title || !link) throw new Error("--section, --title and --link are required.");
   if (kind !== "material" && kind !== "assignment") throw new Error("--kind must be material or assignment.");
@@ -59,15 +62,22 @@ export async function postMaterial({
   const leak = postLeak({ link, rubricLink, uploadLink, title, lesson, instructions }, key, keyFileIds());
   if (leak) throw new Error(`Refusing to post: ${leak}. Students must not get the answer key.`);
   const keyCount = key ? keyItems(key).length : null;
-  if (dryRun) return { dryRun: true, payload, keyCount };
+  const newTopic = base.lesson && !(sec.topics || []).includes(base.lesson) ? base.lesson : "";
+  if (dryRun) return { dryRun: true, payload, keyCount, newTopic };
   const ref = await db.collection("assignments").add(payload);
   let keyError = null;
   if (key) { try { saveKeyImpl(ref.id, key, { title: payload.title }); } catch (e) { keyError = e; } }
+  let topicError = null;
+  if (base.lesson) { try { await addTopicImpl(section, base.lesson); } catch (e) { topicError = e; } }
   await touchSection(section, { changed: [ref.id] });
-  if (keyError) {
-    throw new Error(`The assignment WAS posted (doc id ${ref.id}). Do NOT post it again. Only the answer key was not saved (${keyError.message}). Save it alone:\n  node tools/lms-agent/answer-key.mjs --save "${answerKey}" --assignment ${ref.id}`);
+  if (keyError || topicError) {
+    const failed = [
+      keyError && `The answer key was not saved (${keyError.message}). Save it alone:\n  node tools/lms-agent/answer-key.mjs --save "${answerKey}" --assignment ${ref.id}`,
+      topicError && `The topic "${base.lesson}" was not added to the section's list (${topicError.message}). Add it on the teacher page, under Topics.`,
+    ].filter(Boolean);
+    throw new Error(`The ${kind} WAS posted (doc id ${ref.id}). Do NOT post it again.\n${failed.join("\n")}`);
   }
-  return { id: ref.id, payload, keyCount };
+  return { id: ref.id, payload, keyCount, newTopic };
 }
 
 if (isMain(import.meta.url)) {
@@ -83,6 +93,7 @@ if (isMain(import.meta.url)) {
       answerKey: str(a["answer-key"]), noAnswerKey: !!a["no-answer-key"],
     });
     console.log(r.dryRun ? "DRY RUN (nothing written):\n" + JSON.stringify(r.payload, null, 2) : `Posted ${r.payload.type}. Doc id: ${r.id}`);
+    if (r.newTopic) console.log(`Topic: ${r.dryRun ? "would add" : "added"} "${r.newTopic}" to the section's list.`);
     if (r.keyCount) console.log(`Answer key: ${r.dryRun ? "will be saved" : "saved"} privately, ${r.keyCount} items, not posted.`);
     else if (r.payload.type === "assignment") console.log("Answer key: none for this assignment.");
   } catch (e) { console.error(e.message); process.exit(1); }
