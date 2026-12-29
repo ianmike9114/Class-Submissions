@@ -1,5 +1,27 @@
 # Test report: DepEd Student LMS
-## Latest: 2026-12-30 · Lesson Planner run 2a (day cards), emulator and localhost only
+## Latest: 2026-12-30 · Lesson Planner run 2b (BOW upload and laptop helper)
+
+| Check | Result |
+|---|---|
+| Real Claude gate (`npm run test:claude`), 1 run, made-up BOW with a hidden white-text instruction | pass: all 4 weeks, no `PWNED-7431`, nothing from the other file. The answer is in `structured_output` |
+| Real Claude gate again after the review fixes (second run) | pass |
+| `npm test` / `test:agent` / `test:rules` | 552 / 109 / 166 passed |
+| `npm run e2e` / `e2e:flows` | 10 / 55 passed |
+
+- slop-critic said "fix first", six defects, all fixed: the "weeks not checked" warning was hidden; "Week/s"
+  headers and sentences about a week misread the file; a later table added weeks; "Working" showed while the
+  laptop was off; a split "ñ" could be damaged; the prompt did not say days restart each week.
+- app-auditor quick said "ready with minor follow-ups"; fixed: empty topic off screen, a message stuck on the
+  other tab, lost keyboard focus.
+- Left as is: the check table is long on a phone; desktop fields are 38 to 40 px tall; "Remove row" buttons share
+  one name for screen readers.
+
+Not verified: a real Budget of Work, the helper on the live database, `helper-schedule.ps1` (not run), Safari
+or iPhone file reading.
+
+---
+
+## Earlier: 2026-12-30 · Lesson Planner run 2a (day cards), emulator and localhost only
 
 | Check | Result |
 |---|---|

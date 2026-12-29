@@ -632,6 +632,7 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 - Old worktrees and old open pull requests (30, 31, 38, 39, 105, 111) need a decision.
 
 ## Log
+- 2026-12-30: run 2b built and checked; pull request opened.
 - 2026-12-30: run 2a built and checked; pull request opened.
 <!-- newest first, one or two lines per session -->
 - 2026-12-29: Built Part 1 (T0 to T6). Review found 3 bugs and the audit 1, all fixed with tests. Nothing pushed.

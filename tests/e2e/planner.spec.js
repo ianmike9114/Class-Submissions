@@ -3,6 +3,7 @@
 import { test, expect } from "@playwright/test";
 import { doc, getDoc } from "firebase/firestore";
 import { resetData, seedTeacher, seedDocs, readDoc, setTestRules, openAsAdmin, testEnvironment } from "./helpers.js";
+import { docxBuffer, table } from "../fixtures/make-docx.mjs";
 
 const OWNER = "owner.fake@test.com"; // stands in for ADMIN_EMAIL on the emulator
 const SUPER = "super.admin@test.com";
@@ -366,4 +367,133 @@ test("a chosen plan day is not carried to another class, and typed rows are not 
   await expect(p.locator("#planner-add")).toBeFocused();
   expect(errors, errors.join(" | ")).toEqual([]);
   await ctx.close();
+});
+
+// The laptop helper is played by seedDocs, which writes with the rules off.
+const jobsOf = async (sectionId) => {
+  const env = await testEnvironment();
+  let found;
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    const { getDocs, collection } = await import("firebase/firestore");
+    found = (await getDocs(collection(ctx.firestore(), "agentJobs"))).docs
+      .map((d) => ({ id: d.id, ...d.data() })).filter((j) => j.sectionId === sectionId);
+  });
+  return found;
+};
+const awake = (ago = 0) => seedDocs({ [`agentStatus/${OWNER}`]: { lastSeen: new Date(Date.now() - ago), version: 1 } });
+const bowFile = () => ({
+  name: "sample.docx",
+  mimeType: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  buffer: docxBuffer(table([["Week", "Topic", "Days"], ["1", "Made-up sample topics", "2"]])),
+});
+const row = (p, n) => p.locator("#planner-bow-rows .planner-row").nth(n);
+
+test("a BOW goes to the laptop, and the day split is checked and saved", async ({ browser }) => {
+  await seedDocs({ ...klass("bow", "E2E Bow"), "lessonPlans/bow-sec": plan("bow-sec", {
+    termStart: "2030-07-01", classDays: [1, 3],
+  }) });
+  const { ctx, p, errors } = await open(browser, OWNER, { viewport: { width: 375, height: 740 } });
+  await openClass(p, "E2E Bow");
+  await p.locator("#planner-add").click();
+  await p.locator("#planner-tab-bow").click();
+  await expect(p.locator("#planner-bow")).toContainText("sent to Claude through your laptop");
+  await p.locator("#planner-bow-send").click();
+  await expect(p.locator("#planner-message")).toHaveText("Choose the file first.");
+  await p.locator("#planner-tab-type").click();
+  await expect(p.locator("#planner-message")).toHaveText("");
+  await p.locator("#planner-tab-bow").click();
+  await p.locator("#planner-bow-file").setInputFiles(bowFile());
+  await p.locator("#planner-bow-send").dblclick();
+  await expect(p.locator("#planner-job-text")).toHaveText("Laptop offline. It has not been seen yet.");
+  await expect(p.locator("#planner-bow")).toBeFocused(); // keyboard users are not sent to the page top
+  const sent = await jobsOf("bow-sec");
+  expect(sent).toHaveLength(1);
+  expect(sent[0].state).toBe("waiting");
+  expect(sent[0].params.text).toContain("Made-up sample topics");
+  const path = `agentJobs/${sent[0].id}`;
+
+  await awake(20 * 60000);
+  await expect(p.locator("#planner-job-text")).toContainText("Last seen");
+  await awake();
+  await expect(p.locator("#planner-job-text")).toHaveText("In line.");
+
+  await p.locator("#planner-job-cancel").click();
+  await expect(p.locator("#planner-bow-file")).toBeAttached();
+  expect((await readDoc(path)).state).toBe("cancelled");
+  await p.locator("#planner-bow-file").setInputFiles(bowFile());
+  await p.locator("#planner-bow-send").click();
+  await expect(p.locator("#planner-job-text")).toHaveText("In line.");
+  const job = (await jobsOf("bow-sec")).find((j) => j.state === "waiting");
+  const at = `agentJobs/${job.id}`;
+
+  await seedDocs({ [at]: { state: "needs", reason: "Claude limit reached. Try again later." } });
+  await expect(p.locator("#planner-job-text")).toHaveText("Needs you. Claude limit reached. Try again later.");
+  await p.locator("#planner-job-retry").click();
+  await expect(p.locator("#planner-job-text")).toHaveText("In line.");
+  expect((await readDoc(at)).state).toBe("waiting");
+  await seedDocs({ [at]: { state: "working" } });
+  await expect(p.locator("#planner-job-text")).toContainText("Working.");
+  await expect(p.locator("#planner-job-cancel")).toHaveCount(0);
+
+  await seedDocs({ [at]: { state: "ready", preview: {
+    warnings: ["Week numbers could not be checked against the file."],
+    rows: [
+      { week: 1, day: 1, topic: "<img src=x onerror=alert(1)>", competency: "", unread: false, fileDays: 3 },
+      { week: 1, day: 2, topic: "", competency: "", unread: true, fileDays: 3 },
+    ],
+  } } });
+  await expect(p.locator("#planner-bow")).toContainText("File says 3 days, plan has 2");
+  await expect(p.locator("#planner-bow")).toContainText("Week numbers could not be checked against the file.");
+  await expect(p.locator("#planner-bow")).toContainText("Could not read this from the file");
+  await expect(row(p, 0).locator('[data-field="topic"]')).toHaveValue("<img src=x onerror=alert(1)>");
+  await expect(row(p, 0).locator('[data-field="date"]')).toHaveValue("2030-07-01");
+  await row(p, 0).locator('[data-field="topic"]').fill("Made-up loops");
+  await awake(); // a change elsewhere must not wipe what was typed
+  await p.locator("#planner-bow-save").click();
+  await expect(row(p, 1).locator("span.planner-error")).toHaveText("Type the topic.");
+  await expect(row(p, 1).locator('[data-field="topic"]')).toBeFocused();
+  await expect(row(p, 0).locator('[data-field="topic"]')).toHaveValue("Made-up loops");
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await row(p, 1).locator("[data-planner-row-remove]").click();
+  await p.locator("#planner-bow-save").click();
+  await expect(p.locator(".planner-day")).toHaveCount(1);
+  await expect(p.locator(".planner-day .planner-topic")).toHaveText("Made-up loops");
+  expect((await readDoc(at)).state).toBe("done");
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("a day split saved on one screen cannot be saved again, and Back stops watching", async ({ browser }) => {
+  const id = "A".repeat(20);
+  await seedDocs({ ...klass("twice", "E2E Twice"), [`agentJobs/${id}`]: {
+    ownerEmail: OWNER, uid: "u", type: "splitBow", sectionId: "twice-sec", state: "ready",
+    params: { text: "x", fileName: "sample.docx" }, createdAt: new Date(), updatedAt: new Date(),
+    preview: { warnings: [], rows: [{ week: 1, day: 1, topic: "Made-up files", competency: "", unread: false, fileDays: null }] },
+  } });
+  const a = await open(browser, OWNER);
+  const b = await open(browser, OWNER);
+  for (const s of [a, b]) {
+    await openClass(s.p, "E2E Twice");
+    await s.p.locator("#planner-add").click();
+    await expect(s.p.locator("#planner-bow-rows .planner-row")).toHaveCount(1); // opens on the unfinished split
+  }
+  await a.p.locator("#planner-bow-save").click();
+  await expect(a.p.locator(".planner-day")).toHaveCount(1);
+  // b has not redrawn yet or has gone back to the file box; either way no second copy is made.
+  await b.p.locator("#planner-bow-save").click({ timeout: 2000 }).catch(() => {});
+  expect((await readDoc("lessonPlans/twice-sec")).rev).toBe(1);
+
+  await a.p.locator("#planner-add").click();
+  await a.p.locator("#planner-tab-bow").click();
+  await expect(a.p.locator("#planner-bow-file")).toBeAttached();
+  await a.p.locator("#planner-add-back").click();
+  await seedDocs({ [`agentJobs/${"B".repeat(20)}`]: {
+    ownerEmail: OWNER, uid: "u", type: "splitBow", sectionId: "twice-sec", state: "waiting",
+    params: { text: "x", fileName: "s.docx" }, createdAt: new Date(), updatedAt: new Date(),
+  } });
+  await expect(a.p.locator(".planner-day")).toHaveCount(1); // the cards stay
+  await expect(a.p.locator("#planner-job-text")).toHaveCount(0);
+  expect(a.errors, a.errors.join(" | ")).toEqual([]);
+  await a.ctx.close();
+  await b.ctx.close();
 });

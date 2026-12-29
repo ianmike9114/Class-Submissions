@@ -1,7 +1,7 @@
 // Lesson Planner card on a class page. teacher.js imports this only for the
 // site owner viewing their own class, so nobody else downloads it or reads
 // lessonPlans. All date rules live in lesson-plan.js.
-import { db } from "./firebase-config.js";
+import { auth, db } from "./firebase-config.js";
 import {
   doc, getDoc, runTransaction, serverTimestamp,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -10,6 +10,10 @@ import {
   todayPH, addDays, weekdayOf, emptyPlan, proposeDates, postsForDay, dayStatus, behindDays,
   noClassMoves, applyNoClass, validateRows, mergeRows,
 } from "./lesson-plan.js?v=2";
+import { readBow } from "./bow-reader.js?v=2";
+import {
+  newJobId, createJob, watchJobs, watchStatus, cancelJob, retryJob, helperOffline, jobText,
+} from "./agent-jobs.js?v=2";
 
 const FIELDS = ["ownerEmail", "sectionId", "term", "schoolYear", "termStart", "termEnd", "classDays", "noClass", "days"];
 const WEEKDAYS = [["Mon", 1], ["Tue", 2], ["Wed", 3], ["Thu", 4], ["Fri", 5], ["Sat", 6], ["Sun", 0]];
@@ -33,6 +37,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
   let dialog = null;
   let message = "";
   const open = new Map(); // week -> open, as the teacher left it
+  let watching = null; // the Add plan screen's listeners
 
   const $ = (sel, root = host) => root.querySelector(sel);
 
@@ -62,12 +67,12 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
 
   // One write of the whole plan, only if nobody else saved since we read it.
   // Returns false (and says why) when nothing was saved.
-  function savePlan(change) {
-    const run = queue.then(() => writePlan(change));
+  function savePlan(change, jobId) {
+    const run = queue.then(() => writePlan(change, jobId));
     queue = run;
     return run;
   }
-  async function writePlan(change) {
+  async function writePlan(change, jobId) {
     const base = plan;
     try {
       const next = change(base);
@@ -75,6 +80,9 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         if ((snap.exists() ? snap.data().rev : 0) !== base.rev) throw new Error("plan-conflict");
+        const job = jobId && await tx.get(doc(db, "agentJobs", jobId));
+        if (job && job.data()?.state !== "ready") throw new Error("job-finished");
+        if (job) tx.update(job.ref, { state: "done", updatedAt: serverTimestamp() });
         tx.set(ref, { ...Object.fromEntries(FIELDS.map((f) => [f, next[f]])), rev, updatedAt: serverTimestamp() });
       });
       plan = { ...next, rev };
@@ -88,6 +96,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
       if (refused || err?.message === "plan-conflict") await load().catch(() => {});
       message = err?.message === "plan-conflict" || (refused && plan.rev !== base.rev)
         ? "This plan was changed on another screen. The latest is shown, please try again."
+        : err?.message === "job-finished" ? "This day split was already saved or cancelled."
         : refused ? "The plan was not accepted, so nothing was saved."
           : "Couldn't save. Check your connection and try again.";
       return false;
@@ -356,7 +365,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     </div>`;
   }
 
-  const readRows = () => [...host.querySelectorAll(".planner-row")].map((row) => {
+  const readRows = (box) => [...box.querySelectorAll(".planner-row")].map((row) => {
     const value = (f) => row.querySelector(`[data-field="${f}"]`).value;
     return {
       week: Number(value("week")), day: Number(value("day")), date: value("date"),
@@ -364,8 +373,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     };
   });
 
-  function addRow(row) {
-    const rows = $("#planner-rows");
+  function addRow(row, rows = $("#planner-rows")) {
     rows.insertAdjacentHTML("beforeend", rowHtml(row));
     const added = rows.lastElementChild;
     added.querySelector("[data-planner-row-remove]").onclick = () => added.remove();
@@ -384,30 +392,59 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     host.innerHTML = `<div id="planner-add-view">
       <div class="planner-head"><h3>Add plan</h3>
         <button type="button" class="secondary planner-btn" id="planner-add-back">← Back</button></div>
+      <div class="planner-actions" role="group" aria-label="How to add">
+        <button type="button" class="planner-btn" id="planner-tab-type" aria-pressed="true">Type rows</button>
+        <button type="button" class="secondary planner-btn" id="planner-tab-bow" aria-pressed="false">Upload BOW</button>
+      </div>
       <p id="planner-message" class="planner-message" role="status"></p>
-      <div id="planner-rows"></div>
-      <div class="planner-actions">
-        <button type="button" class="secondary planner-btn" id="planner-row-add">Add row</button>
-        <button type="button" class="planner-btn" id="planner-rows-save">Save plan</button>
-      </div></div>`;
+      <div id="planner-type">
+        <div id="planner-rows"></div>
+        <div class="planner-actions">
+          <button type="button" class="secondary planner-btn" id="planner-row-add">Add row</button>
+          <button type="button" class="planner-btn" id="planner-rows-save">Save plan</button>
+        </div>
+      </div>
+      <div id="planner-bow" hidden><p class="muted">Loading…</p></div></div>`;
     const last = [...plan.days].sort(byWeekDay).at(-1);
     addRow(after(last));
+    const tab = (bow) => {
+      message = ""; // a message belongs to the tab it was shown on
+      say();
+      $("#planner-type").hidden = bow;
+      $("#planner-bow").hidden = !bow;
+      for (const [id, on] of [["#planner-tab-type", !bow], ["#planner-tab-bow", bow]]) {
+        $(id).setAttribute("aria-pressed", String(on));
+        $(id).classList.toggle("secondary", !on);
+      }
+    };
+    $("#planner-tab-type").onclick = () => tab(false);
+    $("#planner-tab-bow").onclick = () => tab(true);
     $("#planner-add-back").onclick = () => {
-      if (readRows().some((r) => r.topic || r.competency) && !confirm("Leave without saving these rows?")) return;
-      view = "cards"; message = ""; render(); $("#planner-add")?.focus();
+      const typed = readRows($("#planner-rows")).some((r) => r.topic || r.competency);
+      if ((typed || watching?.edited) && !confirm("Leave without saving these rows?")) return;
+      showCards("");
     };
     $("#planner-row-add").onclick = () => {
-      addRow(after(readRows().at(-1))).querySelector('[data-field="topic"]').focus();
+      addRow(after(readRows($("#planner-rows")).at(-1))).querySelector('[data-field="topic"]').focus();
     };
-    $("#planner-rows-save").onclick = saveRows;
+    $("#planner-rows-save").onclick = (e) => saveRows($("#planner-rows"), e.target);
     $('[data-field="topic"]').focus();
+    watch(tab);
   }
 
-  async function saveRows(e) {
-    const rows = readRows();
-    host.querySelectorAll(".planner-error").forEach((n) => n.remove());
+  function showCards(text) {
+    stopWatching();
+    view = "cards";
+    message = text;
+    render();
+    $("#planner-add")?.focus();
+  }
+
+  async function saveRows(box, button, jobId) {
+    const rows = readRows(box);
+    box.querySelectorAll("span.planner-error").forEach((n) => n.remove());
     const errors = validateRows(rows);
-    const boxes = host.querySelectorAll(".planner-row");
+    const boxes = box.querySelectorAll(".planner-row");
     for (const err of errors) {
       boxes[err.index].querySelector(`[data-field="${err.field}"]`)
         .insertAdjacentHTML("afterend", `<span class="planner-error">${esc(err.message)}</span>`);
@@ -417,21 +454,165 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
       : !posts ? "The posts are still loading. Try again in a moment."
       : mergeRows(plan, rows, posts).plan.days.length > MAX_DAYS ? `A plan holds up to ${MAX_DAYS} lessons.` : "";
     say();
+    // A long list: show the first marked row, or Save looks like it did nothing.
+    if (errors.length) boxes[errors[0].index].querySelector(`[data-field="${errors[0].field}"]`).focus();
     if (message) return;
-    const button = e.target;
     button.disabled = true;
     let kept = [];
     const ok = await savePlan((p) => {
       const merged = mergeRows(p, rows, posts);
       kept = merged.kept;
       return { ...merged.plan, days: proposeDates(merged.plan.days, merged.plan).sort(byWeekDay) };
-    });
+    }, jobId);
     button.disabled = false;
     if (!ok) { say(); return; }
-    view = "cards";
-    message = kept.length ? `Saved. Left as they were (posted or taught): ${kept.map(label).join(", ")}.` : "Saved.";
-    render();
-    $("#planner-add")?.focus();
+    showCards(kept.length ? `Saved. Left as they were (posted or taught): ${kept.map(label).join(", ")}.` : "Saved.");
+  }
+
+  // ---------- Upload BOW ----------
+  function stopWatching() {
+    watching?.stop();
+    watching = null;
+  }
+
+  function watch(tab) {
+    stopWatching();
+    const w = { jobs: null, seen: 0, drawn: "", edited: false, first: true, id: newJobId() };
+    const failed = (err) => {
+      console.error(err);
+      const box = watching === w && $("#planner-bow");
+      if (box) box.innerHTML = '<p class="muted">Couldn\'t check the laptop jobs. Press Back and try again. Typed rows still work.</p>';
+    };
+    const stops = [
+      watchJobs({ ownerEmail, sectionId }, (jobs) => {
+        w.jobs = jobs.filter((j) => j.type === "splitBow");
+        if (w.first && w.jobs.length) tab(true); // show the unfinished split
+        w.first = false;
+        drawBow(w);
+      }, failed),
+      watchStatus(ownerEmail, (seen) => { w.seen = seen; drawBow(w); }),
+    ];
+    const timer = setInterval(() => drawBow(w), 60000); // "offline" comes with time
+    w.stop = () => { clearInterval(timer); stops.forEach((stop) => stop()); };
+    watching = w;
+  }
+
+  function drawBow(w) {
+    const box = $("#planner-bow");
+    if (!alive || view !== "add" || !box || !w.jobs) return;
+    const job = w.jobs[0];
+    const offline = helperOffline(w.seen, Date.now());
+    const seen = w.seen ? new Date(w.seen).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" }) : "";
+    // Redrawn only when what it says changes, so typing is never wiped.
+    const key = !job ? "new" : job.state === "ready" ? `${job.id}|ready` : `${job.id}|${jobText(job, offline, seen)}`;
+    if (key === w.drawn) return;
+    if (job) w.id = newJobId(); // the next upload is a new job
+    w.drawn = key;
+    w.edited = false;
+    // The button that was pressed is gone after a redraw; keep the keyboard here.
+    queueMicrotask(() => {
+      if (document.activeElement !== document.body || box.hidden) return;
+      box.tabIndex = -1;
+      box.focus({ preventScroll: true });
+    });
+    if (!job) { drawUpload(w, box); return; }
+    if (job.state === "ready") { drawCheck(w, box, job); return; }
+    box.innerHTML = `<p id="planner-job-text">${esc(jobText(job, offline, seen))}</p>
+      <p class="muted">${esc(job.params?.fileName || "")}</p>
+      <div class="planner-actions">
+        ${job.state === "needs" ? '<button type="button" class="planner-btn" id="planner-job-retry">Try again</button>' : ""}
+        ${["waiting", "needs"].includes(job.state) ? '<button type="button" class="secondary planner-btn" id="planner-job-cancel">Cancel</button>' : ""}
+      </div>`;
+    const act = (id, fn, refused) => {
+      const button = box.querySelector(id);
+      if (button) button.onclick = async () => {
+        button.disabled = true;
+        message = "";
+        try { await fn(job.id); } catch (err) {
+          console.error(err);
+          message = err?.code === "permission-denied" ? refused : "Couldn't do that. Check your connection and try again.";
+          button.disabled = false;
+        }
+        say();
+      };
+    };
+    act("#planner-job-retry", retryJob, "It cannot be tried again.");
+    act("#planner-job-cancel", cancelJob, "It already started.");
+  }
+
+  function drawUpload(w, box) {
+    box.innerHTML = `<label for="planner-bow-file">Budget of Work (.docx)</label>
+      <input type="file" id="planner-bow-file" accept=".docx" />
+      <p class="muted">The text of this file is sent to Claude through your laptop.</p>
+      <div class="planner-actions"><button type="button" class="planner-btn" id="planner-bow-send">Send to the laptop</button></div>`;
+    const send = box.querySelector("#planner-bow-send");
+    send.onclick = async () => {
+      const file = box.querySelector("#planner-bow-file").files[0];
+      message = file ? "" : "Choose the file first.";
+      say();
+      if (!file) return;
+      send.disabled = true;
+      try {
+        let read;
+        try { read = await readBow(file); } catch (err) { message = err.message; }
+        if (read) {
+          await createJob(w.id, {
+            ownerEmail, uid: auth.currentUser.uid, type: "splitBow", sectionId,
+            params: { text: read.text, fileName: String(file.name).slice(0, 200) },
+          });
+        }
+      } catch (err) {
+        console.error(err);
+        message = "Couldn't send the file. Check your connection and try again.";
+      }
+      send.disabled = false;
+      say();
+    };
+  }
+
+  function drawCheck(w, box, job) {
+    const rows = [...(job.preview?.rows || [])].sort(byWeekDay);
+    // Dates as they would be saved, when the class schedule is set.
+    const merged = mergeRows(plan, rows, posts || []).plan;
+    const dated = proposeDates(merged.days, merged);
+    const weeks = [...new Set(rows.map((r) => r.week))];
+    box.innerHTML = `<h4>Check the day split</h4>
+      ${(job.preview?.warnings || []).filter((t) => !/^Week \d+:/.test(t)).map((t) => `<p class="muted">${esc(t)}</p>`).join("")}
+      <div id="planner-bow-rows">${weeks.map((week) => {
+        const mine = rows.filter((r) => r.week === week);
+        const said = mine[0].fileDays;
+        return `<h4>Week ${esc(week)}</h4>${said != null && said !== mine.length
+          ? `<p class="planner-behind is-late">! File says ${esc(said)} days, plan has ${mine.length}</p>` : ""}
+          ${mine.map((r) => rowHtml({
+            ...r, date: dated.find((d) => d.week === r.week && d.day === r.day)?.date || "",
+          })).join("")}`;
+      }).join("")}</div>
+      <div class="planner-actions">
+        <button type="button" class="secondary planner-btn" id="planner-bow-add">Add row</button>
+        <button type="button" class="planner-btn" id="planner-bow-save">Save plan</button>
+        <button type="button" class="secondary planner-btn" id="planner-job-cancel">Throw away</button>
+      </div>`;
+    const list = box.querySelector("#planner-bow-rows");
+    list.querySelectorAll(".planner-row").forEach((row, i) => {
+      if (rows[i].unread) row.insertAdjacentHTML("afterbegin", '<p class="planner-error planner-wide">Could not read this from the file</p>');
+      row.querySelector("[data-planner-row-remove]").onclick = () => { row.remove(); w.edited = true; };
+    });
+    list.oninput = () => { w.edited = true; };
+    box.querySelector("#planner-bow-add").onclick = () => {
+      w.edited = true;
+      addRow(after(readRows(list).at(-1)), list).querySelector('[data-field="topic"]').focus();
+    };
+    box.querySelector("#planner-bow-save").onclick = (e) => saveRows(list, e.target, job.id);
+    box.querySelector("#planner-job-cancel").onclick = async () => {
+      if (!confirm("Throw away this day split?")) return;
+      try {
+        await cancelJob(job.id);
+      } catch (err) {
+        console.error(err);
+        message = "Couldn't do that. Check your connection and try again.";
+        say();
+      }
+    };
   }
 
   start();
@@ -442,6 +623,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     },
     destroy() {
       alive = false;
+      stopWatching();
       closeDialog();
       host.innerHTML = "";
     },
