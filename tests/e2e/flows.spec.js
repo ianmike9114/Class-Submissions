@@ -6,9 +6,7 @@
 
 import { test, expect } from "@playwright/test";
 import { doc, setDoc, updateDoc, getDoc, collection, getDocs } from "firebase/firestore";
-import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { readFileSync } from "node:fs";
-import { PROJECT, testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin, useTestAdmins, seedDocs, readDoc } from "./helpers.js";
+import { PROJECT, testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, setTestRules, openAsAdmin, addSuperAdmin, seedDocs, readDoc } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
 const TEACHER2 = "teacher.two@test.com";
@@ -1133,19 +1131,8 @@ const post = (title, lesson, createdAt, extra = {}) => ({
   sectionId: "order-sec", ownerEmail: OWNER, title, lesson, createdAt, type: "material", ...extra,
 });
 
-async function openAs(browser, email, name, options = {}) {
-  await allowSuperAdminInRules(OWNER, SUPER);
-  const ctx = await browser.newContext({ serviceWorkers: "block", ...options });
-  const p = await ctx.newPage();
-  await blockProduction(p);
-  await useTestAdmins(p, OWNER, SUPER);
-  const errors = trackPageErrors(p);
-  const messages = [];
-  const answers = []; // queued replies for prompt()
-  p.on("dialog", (d) => { messages.push(d.message()); d.accept(d.type() === "prompt" ? answers.shift() : undefined); });
-  await signIn(p, email, name);
-  return { ctx, p, errors, messages, answers };
-}
+const openAs = (browser, email, name, options = {}) =>
+  openAsAdmin(browser, email, name, { owner: OWNER, supers: [SUPER], options });
 
 async function openSectionPage(p, subject) {
   await p.waitForURL(/teacher\.html/);
@@ -1236,7 +1223,11 @@ test("a refused topic save says so and shows the stored list", async ({ browser 
   await openTopics(p);
   const stored = (await readDoc(SECTION)).topics;
   await expect(topicNames(p)).toHaveText(stored);
-  await initializeTestEnvironment({ projectId: PROJECT, firestore: { host: "127.0.0.1", port: 8080, rules: readFileSync("firestore.rules", "utf8").replace("allow update: if canActAsOwner(resource.data)\n                    && keepsOrDrops", "allow update: if false\n                    && keepsOrDrops") } });
+  await setTestRules({
+    supers: [OWNER, SUPER], plannerOwner: OWNER,
+    edit: ["allow update: if canActAsOwner(resource.data)\n                    && keepsOrDrops",
+      "allow update: if false\n                    && keepsOrDrops"],
+  });
   await p.fill("#new-topic-name", "Refused Topic");
   await p.locator("#add-topic-form button[type=submit]").click();
   await expect.poll(() => messages.join(" | ")).toContain("Couldn't save the topic");
@@ -1245,7 +1236,7 @@ test("a refused topic save says so and shows the stored list", async ({ browser 
   await p.locator("#auto-order").click();
   await expect.poll(() => messages.join(" | ")).toContain("Couldn't change the order setting");
   await expect(p.locator("#auto-order")).not.toBeChecked();
-  await allowSuperAdminInRules(OWNER, SUPER);
+  await setTestRules({ supers: [OWNER, SUPER], plannerOwner: OWNER });
   expect((await readDoc(SECTION)).topics).toEqual(stored);
   expect(errors, errors.join(" | ")).toEqual([]);
   await ctx.close();

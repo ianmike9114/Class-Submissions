@@ -19,7 +19,7 @@ import { toEmbedUrl, toPrintUrl, openInChromeButton, wireOpenInChromeButtons, ex
 import { loadWorkbook, readExamScores, pickBestSheet } from "./class-record.js?v=2";
 import { runCode } from "./runner.js?v=1";
 import { loadBank, weeksOf, toAssignmentFields } from "./activity-bank.js?v=1";
-import { sortTopics, applyTopicOp, byFirstPost } from "./topic-order.js?v=1";
+import { sortTopics, applyTopicOp, byFirstPost, parseTopic } from "./topic-order.js?v=2";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
 import { setScreenshotBlock } from "./app-bridge.js?v=4";
@@ -514,6 +514,11 @@ async function cascadeDeleteSection(sectionId) {
     if (pointer.exists() && pointer.data().sectionId === sectionId) batch.delete(pointer.ref);
   }
   await batch.commit();
+  // Its lesson plan, after the class itself: rules that are not deployed yet
+  // must not block deleting a class.
+  if (currentUser.email === ADMIN_EMAIL && state.viewAsEmail === ADMIN_EMAIL) {
+    await deleteDoc(doc(db, "lessonPlans", sectionId)).catch(() => {});
+  }
 }
 
 async function cascadeDeleteSubject(subjectId) {
@@ -2069,6 +2074,8 @@ async function openSubject(subjectId) {
   const subject = (await getDoc(doc(db, "subjects", subjectId))).data();
   state.subjectName = subject.name;
   state.subjectOwnerName = subject.ownerName || "—";
+  state.subjectTerm = subject.term || "";
+  state.subjectYear = subject.schoolYear || "";
   el("subject-view-name").textContent = `${subject.name} (${subject.gradeLevel || "—"} — SY ${subject.schoolYear || "—"} · Term ${subject.term || "—"})`;
   show("view-subject");
   return { done: loadSections() };
@@ -2570,10 +2577,55 @@ async function buildMasterListFromSection(sectionId) {
 }
 
 // ---------- assignments ----------
+// ---------- Lesson Planner (site owner, own classes only) ----------
+// The owner check is needed too: a reload reopens a viewed teacher's class as
+// "My Classes".
+function isPlannerView(section) {
+  return currentUser.email === ADMIN_EMAIL && state.viewAsEmail === ADMIN_EMAIL
+    && (section.ownerEmail || ADMIN_EMAIL) === ADMIN_EMAIL;
+}
+let planner = null; // the mounted planner card
+function closePlanner() {
+  planner?.destroy();
+  planner = null;
+  state.plan = null;
+  // A day picked for one class must never be saved on another class's post.
+  planDayPicked = false;
+  for (const prefix of ["assignment", "edit-assignment"]) fillPlanDaySelect(prefix, "");
+  el("planner-card").classList.add("hidden");
+}
+async function openPlanner(sectionId) {
+  const card = el("planner-card");
+  card.classList.remove("hidden");
+  card.innerHTML = '<p class="muted">Loading the lesson plan…</p>';
+  try {
+    const { mountPlanner } = await import("./planner-ui.js?v=2");
+    if (state.sectionId !== sectionId || planner) return;
+    planner = mountPlanner(card, {
+      ownerEmail: ADMIN_EMAIL, sectionId, term: state.subjectTerm, schoolYear: state.subjectYear,
+      posts: state.sectionPosts?.sectionId === sectionId ? state.sectionPosts.posts : null,
+      openPost: openAssignment,
+      onPlan: (plan) => { state.plan = plan; refreshPlanDaySelects(); },
+    });
+  } catch (err) {
+    console.error(err);
+    if (state.sectionId === sectionId) card.innerHTML = '<p class="muted">The lesson planner could not load. Refresh to try again.</p>';
+  }
+}
+function setSectionPosts(sectionId, posts) {
+  state.sectionPosts = { sectionId, posts };
+  planner?.setPosts(posts);
+}
+const plannerPost = (id, a) => ({
+  id, title: a.title || "", lesson: a.lesson || "", planDay: a.planDay || "", type: a.type || "", dueDate: a.dueDate || "",
+});
+
 async function openSection(sectionId) {
   state.sectionId = sectionId;
   state.assignmentId = null;
   const section = await loadSection(sectionId);
+  // Another class was opened while this one was loading.
+  if (state.sectionId !== sectionId) return { done: Promise.resolve() };
   el("section-view-name").textContent = section.sectionName;
   // Kept on state so loadAssignments() can build a shareable announcement
   // (title + class + due + join link) without re-fetching the section.
@@ -2582,10 +2634,11 @@ async function openSection(sectionId) {
   // Managed, ordered topics for this section (groups the student outline).
   state.topics = Array.isArray(section.topics) ? section.topics.slice() : [];
   state.autoOrder = section.autoOrder === true;
-  // Only the primary owner, on their own class, may switch it. The owner check
-  // is needed too: a reload reopens a viewed teacher's class as "My Classes".
-  el("auto-order-row").classList.toggle("hidden", !(currentUser.email === ADMIN_EMAIL
-    && state.viewAsEmail === ADMIN_EMAIL && (section.ownerEmail || ADMIN_EMAIL) === ADMIN_EMAIL));
+  // Only the primary owner, on their own class, may switch it.
+  el("auto-order-row").classList.toggle("hidden", !isPlannerView(section));
+  closePlanner();
+  state.sectionPosts = null;
+  if (isPlannerView(section)) openPlanner(sectionId); // not awaited: the page must not wait for it
   renderTopicsPanel();
   refreshLessonSelects();
 
@@ -2641,6 +2694,39 @@ function topicOptionsHtml(current) {
   return `<option value="">— No topic (General) —</option>` +
     names.map((t) => `<option value="${escAttr(t)}"${t === cur ? " selected" : ""}>${escAttr(t)}</option>`).join("");
 }
+// ---------- "Plan day" on the post forms ----------
+// Shown only when the class has a lesson plan, which only the owner's own view
+// loads. "" means match by topic. A day that is gone stays listed, so an edit
+// never loses the link by itself.
+function fillPlanDaySelect(prefix, current) {
+  const days = state.plan?.days || [];
+  const select = el(`${prefix}-plan-day`);
+  el(`${prefix}-plan-day-wrap`).classList.toggle("hidden", !days.length);
+  const options = [...days].sort((a, b) => a.week - b.week || a.day - b.day)
+    .map((d) => [d.id, `Week ${d.week} Day ${d.day}: ${d.topic}`]);
+  if (current && !days.some((d) => d.id === current)) options.push([current, "Linked day (not in the plan)"]);
+  select.innerHTML = '<option value="">Match by topic (automatic)</option>'
+    + options.map(([value, text]) => `<option value="${escAttr(value)}">${escAttr(text)}</option>`).join("");
+  select.value = current || "";
+}
+function refreshPlanDaySelects() {
+  for (const prefix of ["assignment", "edit-assignment"]) fillPlanDaySelect(prefix, el(`${prefix}-plan-day`).value);
+}
+let planDayPicked = false; // the teacher chose a day on the create form
+el("assignment-plan-day").addEventListener("change", () => { planDayPicked = true; });
+function matchPlanDay() {
+  if (planDayPicked || !state.plan) return;
+  const topic = parseTopic(el("assignment-lesson").value);
+  // As the cards do: a topic that names another term is not this term's day.
+  const named = /\bterm\s*(\d+)/i.exec(el("assignment-lesson").value)?.[1];
+  const mine = /\d+/.exec(state.plan.term)?.[0];
+  const day = topic && (!named || !mine || named === mine)
+    && state.plan.days.find((d) => d.week === topic.week && d.day === topic.day);
+  el("assignment-plan-day").value = day ? day.id : "";
+}
+el("assignment-lesson").addEventListener("change", matchPlanDay);
+let editPlanDayWas = ""; // the post's saved link, to write planDay only when it changed
+
 function refreshLessonSelects() {
   const c = el("assignment-lesson"); if (c) c.innerHTML = topicOptionsHtml(c.value);
   const e = el("edit-assignment-lesson"); if (e) e.innerHTML = topicOptionsHtml(e.value);
@@ -3266,12 +3352,14 @@ document.addEventListener("click", (e) => {
 
 let assignmentsRenderSeq = 0; // drops late pending-badge fills from a superseded loadAssignments()
 async function loadAssignments() {
-  const q = query(collection(db, "assignments"), where("sectionId", "==", state.sectionId));
+  const sectionId = state.sectionId;
+  const q = query(collection(db, "assignments"), where("sectionId", "==", sectionId));
   // Pending-count badges are best-effort and filled in after the list is drawn
   // (they need the all-pending-submissions read, which can be slow); only the
   // assignments query gates the first paint.
   const snap = await getDocs(q);
   const assignmentsLoadId = ++assignmentsRenderSeq;
+  if (state.sectionId === sectionId) setSectionPosts(sectionId, snap.docs.map((d) => plannerPost(d.id, d.data())));
   backfillAssignmentVersions(state.sectionId, snap.docs.map((d) => d.id)); // not awaited - background, once per section
   // Materials aren't graded activities - keep them out of the Written/
   // Performance points overview.
@@ -3795,6 +3883,8 @@ function resetCreateType() {
   el("bank-week").disabled = el("bank-activity").disabled = el("bank-use").disabled = true;
   el("bank-competency").textContent = "";
   el("bank-picker").open = false;
+  planDayPicked = false;
+  fillPlanDaySelect("assignment", "");
   form.classList.add("hidden");
   el("create-type-choice").classList.remove("hidden");
 }
@@ -3872,6 +3962,7 @@ el("add-assignment-form").addEventListener("submit", async (e) => {
     createdAt: Date.now(),
     ownerEmail: state.viewAsEmail,
   };
+  if (state.plan && el("assignment-plan-day").value) base.planDay = el("assignment-plan-day").value;
   // A material stores only the fields above; graded fields are omitted, which
   // is what makes every submission/gradebook path skip it automatically.
   const payload = type === "material" ? base : {
@@ -4051,6 +4142,8 @@ async function openAssignment(assignmentId) {
   el("assignment-view-title").textContent = data.title;
   el("edit-assignment-title").value = data.title || "";
   el("edit-assignment-lesson").innerHTML = topicOptionsHtml(data.lesson || "");
+  editPlanDayWas = data.planDay || "";
+  fillPlanDaySelect("edit-assignment", editPlanDayWas);
   el("edit-assignment-instructions").value = data.instructions || "";
   el("edit-assignment-instructions-link").value = data.instructionsLink || "";
   el("edit-assignment-allow-download").checked = data.allowDownload !== false; // missing = allowed
@@ -4142,6 +4235,9 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
     payload.quiz = quizData.quiz;
     payload.totalPoints = quizData.totalPoints;
   }
+  const planDay = el("edit-assignment-plan-day").value;
+  const planDayChanged = !!state.plan && planDay !== editPlanDayWas;
+  if (planDayChanged) payload.planDay = planDay || deleteField();
   const submitBtn = e.target.querySelector('button[type="submit"]');
   const done = await runGuarded(submitBtn, "Couldn't save the changes. Please try again.", async () => {
     const ref = doc(db, "assignments", assignmentId);
@@ -4159,6 +4255,13 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
   if (!done) return;
   toast("Saved.");
   await openAssignment(assignmentId);
+  // Back does not reload the class list, so the planner is told here.
+  const cached = state.sectionPosts?.posts.find((p) => p.id === assignmentId);
+  if (cached) {
+    Object.assign(cached, { title: payload.title, lesson: payload.lesson, dueDate: payload.dueDate ?? cached.dueDate });
+    if (planDayChanged) cached.planDay = planDay;
+    planner?.setPosts(state.sectionPosts.posts);
+  }
 });
 
 function renderScoresSummary(submissions, totalPoints) {

@@ -29,7 +29,7 @@
       if (t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark"); })();
   </script>
   <script src="js/theme.js?v=1" defer></script>
-  <link rel="stylesheet" href="css/style.css?v=70" />
+  <link rel="stylesheet" href="css/style.css?v=71" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#ffffff" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -324,6 +324,7 @@
     <section id="view-section" class="hidden">
       <button class="secondary" id="back-to-subject">&larr; Back</button>
       <h2 id="section-view-name"></h2>
+      <div id="planner-card" class="card hidden"></div>
 
       <details class="card" open>
         <summary><strong>Add student</strong></summary>
@@ -430,6 +431,10 @@
             <select id="assignment-lesson" style="flex:1;"></select>
             <button type="button" class="secondary" id="assignment-lesson-add" title="Add a new topic" style="white-space:nowrap;">+ New</button>
           </div>
+          <div id="assignment-plan-day-wrap" class="hidden">
+            <label for="assignment-plan-day">Plan day (which day card this post belongs to)</label>
+            <select id="assignment-plan-day"></select>
+          </div>
           <label for="assignment-instructions">Instructions (shown to students - paste the objective, output format/options, anything they need to know)</label>
           <textarea id="assignment-instructions" rows="4" placeholder="e.g. Explore a CSS-related career or business opportunity and present your findings. Output: 5-7 minute presentation (PowerPoint, Canva, Poster, or Infographic)."></textarea>
           <label for="assignment-instructions-link">Material / instructions file link (optional - a Drive-hosted PDF/doc, shared as "anyone with the link". Shows embedded to students, not just as a link.)</label>
@@ -520,6 +525,10 @@
             <select id="edit-assignment-lesson" style="flex:1;"></select>
             <button type="button" class="secondary" id="edit-assignment-lesson-add" title="Add a new topic" style="white-space:nowrap;">+ New</button>
           </div>
+          <div id="edit-assignment-plan-day-wrap" class="hidden">
+            <label for="edit-assignment-plan-day">Plan day (which day card this post belongs to)</label>
+            <select id="edit-assignment-plan-day"></select>
+          </div>
           <label for="edit-assignment-instructions">Instructions (shown to students)</label>
           <textarea id="edit-assignment-instructions" rows="4"></textarea>
           <label for="edit-assignment-instructions-link">Material / instructions file link (optional)</label>
@@ -608,7 +617,7 @@
     import { initErrorReport } from "./js/error-report.js?v=4";
     initErrorReport({ page: "teacher", role: "teacher" });
   </script>
-  <script type="module" src="js/teacher.js?v=143"></script>
+  <script type="module" src="js/teacher.js?v=144"></script>
 
   <!-- PWA: register the service worker (see sw.js). Failure swallowed. -->
   <script>

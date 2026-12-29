@@ -152,6 +152,7 @@ not here, so they are not loaded into every session.
 | Security | `docs/design-notes/security.md` | what the rules enforce, known residuals, Vercel headers + CSP report-only, Firebase console checklist (also for the graduate tracer) |
 | Monitoring | `docs/design-notes/monitoring.md` | uptime check workflow and GitHub alerts, failed-load reports, limits |
 | Agents | `docs/design-notes/agents.md` | Module Publisher + Auto-Grader agents, `tools/lms-agent/` admin scripts, owner lock, auto-publish guardrails, audit/undo, answer-key rule |
+| Lesson Planner | `docs/design-notes/lesson-planner.md` | day cards, who sees them, `lessonPlans` data and `rev`, job rules for the laptop helper, release order |
 | Code Lab (.NET/Java) | `docs/design-notes/code-lab.md` | code languages, C# run, web preview sandbox, project submissions, activity bank |
 
 **Sync rule:** a change that adds or alters a deliberate limitation or feature

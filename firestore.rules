@@ -70,6 +70,18 @@ service cloud.firestore {
         .data.get('ownerEmail', "galutira.ianjoseph.f@gmail.com");
     }
 
+    // Lesson Planner: the site owner only. Their own email, NOT isSuperAdmin():
+    // there are two super admins. Same address as sectionOwner() - keep in sync.
+    function isPlannerOwner() {
+      return isSignedIn() && request.auth.token.email == "galutira.ianjoseph.f@gmail.com";
+    }
+    function isMine(d) {
+      return d.ownerEmail == request.auth.token.email;
+    }
+    function isDateOrBlank(v) {
+      return v is string && v.matches('([0-9]{4}-[0-9]{2}-[0-9]{2})?');
+    }
+
     function assignmentOwnerAfter(assignmentId) {
       return getAfter(/databases/$(database)/documents/assignments/$(assignmentId))
         .data.get('ownerEmail', "galutira.ianjoseph.f@gmail.com");
@@ -553,6 +565,126 @@ service cloud.firestore {
                         && (!('doneMaterials' in request.resource.data)
                             || (request.resource.data.doneMaterials is list && request.resource.data.doneMaterials.size() < 1000)));
       allow delete: if canActAsOwner(resource.data);
+    }
+
+    // ---------- lessonPlans (one per section, site owner only) ----------
+    match /lessonPlans/{sectionId} {
+      function planFields() {
+        return ['ownerEmail', 'sectionId', 'term', 'schoolYear', 'termStart', 'termEnd',
+          'classDays', 'noClass', 'days', 'updatedAt', 'rev'];
+      }
+      function validPlan(d) {
+        return d.keys().hasOnly(planFields()) && d.keys().hasAll(planFields())
+          && isMine(d) && d.sectionId == sectionId
+          && d.term is string && d.term.size() <= 30
+          && d.schoolYear is string && d.schoolYear.size() <= 30
+          && isDateOrBlank(d.termStart) && isDateOrBlank(d.termEnd)
+          && d.classDays is list && d.classDays.size() <= 7 && d.classDays.hasOnly([0, 1, 2, 3, 4, 5, 6])
+          && d.noClass is list && d.noClass.size() <= 200
+          && d.days is list && d.days.size() <= 300
+          && d.rev is int && d.updatedAt == request.time
+          && sectionOwner(sectionId) == request.auth.token.email;
+      }
+      allow get: if isPlannerOwner() && (resource == null || isMine(resource.data));
+      allow list: if isPlannerOwner() && isMine(resource.data);
+      allow create: if isPlannerOwner() && validPlan(request.resource.data) && request.resource.data.rev == 1;
+      // rev + 1 stops an older open tab from overwriting a newer save.
+      allow update: if isPlannerOwner() && isMine(resource.data) && validPlan(request.resource.data)
+        && request.resource.data.rev == resource.data.rev + 1;
+      allow delete: if isPlannerOwner() && (resource == null || isMine(resource.data));
+    }
+
+    // ---------- agentJobs (requests for the laptop helper) ----------
+    // The page creates a job and approves or cancels it. Everything the helper
+    // writes (preview, step, claim, sendStartedAt, result) is refused here; the
+    // helper uses the admin key.
+    match /agentJobs/{jobId} {
+      function canUndo(id) {
+        let j = get(/databases/$(database)/documents/agentJobs/$(id)).data;
+        return isMine(j) && j.type == 'checkAll' && j.state == 'done';
+      }
+      function validParams(d) {
+        let p = d.params;
+        return p is map && (
+          (d.type == 'splitBow' && !('dayId' in d)
+            && p.keys().hasOnly(['text', 'fileName']) && p.keys().hasAll(['text', 'fileName'])
+            && p.text is string && p.text.size() > 0 && p.text.size() <= 60000
+            && p.fileName is string && p.fileName.size() <= 200)
+          || (d.type == 'makeItem' && d.get('dayId', '') is string
+            && d.get('dayId', '').matches('[A-Za-z0-9]{6,40}')
+            && p.keys().hasOnly(['kind', 'taskType', 'points', 'dueDate', 'note'])
+            && p.keys().hasAll(['kind', 'taskType', 'points', 'dueDate', 'note'])
+            && p.kind in ['module', 'written', 'performance']
+            && p.taskType in ['', 'paper', 'lab', 'community', 'video']
+            && p.points is int && p.points >= 0 && p.points <= 1000
+            && isDateOrBlank(p.dueDate) && p.note is string && p.note.size() <= 500)
+          || (d.type == 'checkAll' && !('dayId' in d) && p.size() == 0)
+          || (d.type == 'undoPublish' && !('dayId' in d)
+            && p.keys().hasOnly(['jobId']) && p.get('jobId', '') is string
+            && p.get('jobId', '').matches('[A-Za-z0-9]{20}') && canUndo(p.jobId)));
+      }
+      function changedKeys() {
+        return request.resource.data.diff(resource.data).affectedKeys();
+      }
+      // Once anything may have gone out, a job can never be cancelled or remade.
+      function nothingSent() {
+        return !resource.data.keys().hasAny(['sendStartedAt', 'step']);
+      }
+      function moves(from, to, keys) {
+        return resource.data.state in from && request.resource.data.state == to && changedKeys().hasOnly(keys);
+      }
+      // Approval names the exact preview (and review table) that was on screen.
+      function approves() {
+        return moves(['ready', 'needs'], 'approved',
+            ['state', 'approvedHash', 'approvedAt', 'approvedReviewRev', 'updatedAt'])
+          && resource.data.get('previewHash', '') != ''
+          && request.resource.data.approvedHash == resource.data.previewHash
+          && request.resource.data.approvedAt == request.time
+          && ((resource.data.type == 'makeItem' && !('approvedReviewRev' in request.resource.data))
+            || (resource.data.type == 'checkAll' && request.resource.data.approvedReviewRev
+              == getAfter(/databases/$(database)/documents/agentReviews/$(jobId)).data.rev));
+      }
+      allow get: if isPlannerOwner() && (resource == null || isMine(resource.data));
+      allow list: if isPlannerOwner() && isMine(resource.data);
+      allow create: if isPlannerOwner() && jobId.matches('[A-Za-z0-9]{20}')
+        && request.resource.data.keys().hasOnly(
+          ['ownerEmail', 'uid', 'type', 'sectionId', 'dayId', 'state', 'params', 'createdAt', 'updatedAt'])
+        && isMine(request.resource.data) && request.resource.data.uid == request.auth.uid
+        && request.resource.data.state == 'waiting'
+        && request.resource.data.createdAt == request.time && request.resource.data.updatedAt == request.time
+        && validParams(request.resource.data)
+        && sectionOwner(request.resource.data.sectionId) == request.auth.token.email;
+      allow update: if isPlannerOwner() && isMine(resource.data)
+        && request.resource.data.updatedAt == request.time
+        && ((moves(['waiting', 'ready', 'needs', 'approved'], 'cancelled', ['state', 'updatedAt']) && nothingSent())
+          || (moves(['needs'], 'waiting', ['state', 'updatedAt']) && nothingSent())
+          || approves()
+          || (moves(['ready'], 'done', ['state', 'updatedAt']) && resource.data.type == 'splitBow')
+          || (moves(['done'], 'done', ['chatSent', 'updatedAt']) && resource.data.type == 'makeItem'
+            && request.resource.data.chatSent == true));
+    }
+
+    // ---------- agentReviews (Check all table) ----------
+    // Created by the helper. Rows are edited only while the job is ready.
+    match /agentReviews/{jobId} {
+      function jobState() {
+        return getAfter(/databases/$(database)/documents/agentJobs/$(jobId)).data.state;
+      }
+      allow get: if isPlannerOwner() && (resource == null || isMine(resource.data));
+      allow list: if isPlannerOwner() && isMine(resource.data);
+      allow update: if isPlannerOwner() && isMine(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rows', 'rev', 'updatedAt'])
+        && request.resource.data.rows is list
+        && request.resource.data.rows.size() == resource.data.rows.size()
+        && request.resource.data.rev == resource.data.rev + 1
+        && request.resource.data.updatedAt == request.time
+        && jobState() == 'ready';
+      allow delete: if isPlannerOwner() && isMine(resource.data) && jobState() == 'cancelled';
+    }
+
+    // ---------- agentStatus (is the laptop helper awake) ----------
+    match /agentStatus/{ownerEmail} {
+      allow get: if isPlannerOwner() && ownerEmail == request.auth.token.email;
     }
 
     // ---------- clientErrors (browser error inbox) ----------

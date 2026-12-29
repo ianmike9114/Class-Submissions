@@ -65,8 +65,23 @@ export async function signIn(page, email, name, path = "/index.html") {
 // A made-up super admin, so no real account is used in tests: added to the
 // emulator's copy of the rules and to the config served to one test page.
 export async function allowSuperAdminInRules(...emails) {
-  const rules = readFileSync("firestore.rules", "utf8")
-    .replace("request.auth.token.email in [", `request.auth.token.email in [${emails.map((e) => `'${e}', `).join("")}`);
+  await setTestRules({ supers: emails });
+}
+
+// Loads the emulator's copy of the rules with made-up super admins added and,
+// when given, a made-up planner owner. `edit` can break a rule on purpose.
+// Every replacement must change something, so a reworded rule cannot turn a
+// test into one that checks nothing.
+export async function setTestRules({ supers = [], plannerOwner = "", edit = null } = {}) {
+  let rules = readFileSync("firestore.rules", "utf8").replace(/\r\n/g, "\n");
+  const swap = (from, to) => {
+    const next = rules.replace(from, to);
+    if (next === rules) throw new Error("test rules: nothing matched " + from);
+    rules = next;
+  };
+  if (supers.length) swap("request.auth.token.email in [", `request.auth.token.email in [${supers.map((e) => `'${e}', `).join("")}`);
+  if (plannerOwner) swap(/(function isPlannerOwner\(\) \{[^}]*?request\.auth\.token\.email == )"[^"]*"/, `$1"${plannerOwner}"`);
+  if (edit) swap(edit[0], edit[1]);
   await initializeTestEnvironment({ projectId: PROJECT, firestore: { host: "127.0.0.1", port: 8080, rules } });
 }
 
@@ -103,4 +118,20 @@ export async function readDoc(path) {
   let data;
   await env.withSecurityRulesDisabled(async (ctx) => { data = (await getDoc(doc(ctx.firestore(), path))).data(); });
   return data;
+}
+
+// A signed-in page where `owner` stands in for ADMIN_EMAIL, both in the page's
+// config and in the emulator's rules.
+export async function openAsAdmin(browser, email, name, { owner, supers = [], options = {} }) {
+  await setTestRules({ supers: [owner, ...supers], plannerOwner: owner });
+  const ctx = await browser.newContext({ serviceWorkers: "block", ...options });
+  const p = await ctx.newPage();
+  await blockProduction(p);
+  await useTestAdmins(p, owner, ...supers);
+  const errors = trackPageErrors(p);
+  const messages = [];
+  const answers = []; // queued replies for prompt()
+  p.on("dialog", (d) => { messages.push(d.message()); d.accept(d.type() === "prompt" ? answers.shift() : undefined); });
+  await signIn(p, email, name);
+  return { ctx, p, errors, messages, answers };
 }

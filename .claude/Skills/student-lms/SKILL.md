@@ -81,6 +81,7 @@ covers any new header buttons or wide tables added.
 
 ## Data model (Firestore)
 
+- `lessonPlans/{sectionId}`, `assignments.planDay`, `agentJobs`, `agentReviews`, `agentStatus`: the owner-only Lesson Planner (`js/planner-ui.js`, `js/lesson-plan.js`). See `docs/design-notes/lesson-planner.md`.
 - `sections/{id}.autoOrder` (boolean, owner-only checkbox in the Topics card): shows that class in Term > Week > Day order. Sorting and topic-list changes live in `js/topic-order.js` (`sortTopics`, `weekGroups`, `applyTopicOp`), used by both dashboards. `sections/{id}.topics` is changed only through `saveTopics(op)` (a transaction) and by the publisher's `arrayUnion`. See `docs/design-notes/terms-layout-notifications.md`.
 
 - `teachers` — doc ID is granted teacher's lowercased email; fields
