@@ -148,16 +148,18 @@ export const answersOf = (item) => [item.answer, ...(item.accept || [])].filter(
 
 // Why this post would expose the key, or null. A single short answer or a reworded one is not caught.
 export function postLeak(post, key, fileIds = []) {
-  const { link, rubricLink, uploadLink, title, lesson, instructions } = post;
-  if ([link, rubricLink, uploadLink].some((u) => fileIds.includes(driveFileId(u)))
-    || fileIds.some((id) => [title, lesson, instructions].some((t) => String(t || "").includes(id)))) {
+  // `texts` and `links` are the planner preview's rubric, chat message and file links.
+  const { link, rubricLink, uploadLink, title, lesson, instructions, texts = [], links = [] } = post;
+  const written = [title, lesson, instructions, ...texts].map((t) => String(t || ""));
+  if ([link, rubricLink, uploadLink, ...links].some((u) => fileIds.includes(driveFileId(u)))
+    || fileIds.some((id) => written.some((t) => t.includes(id)))) {
     return "a link points to the answer key file";
   }
   if (!key) return null;
   const items = keyItems(key);
   const long = items.flatMap(answersOf).filter((a) => plain(a).split(" ").length >= 5);
   const short = new Set(items.filter((i) => !i.open).flatMap(answersOf).map(plain));
-  for (const text of [title, lesson, instructions].map((t) => String(t || ""))) {
+  for (const text of written) {
     if (/correct answers? (is|are)\b|answer key\s*[:=]|\banswers?\s*[:=]\s*([A-H]\b[\s,]*){3}/i.test(text)) return "the text reads like an answer key";
     if (long.some((a) => containsPhrase(text, a))) return "the text contains an answer from the key";
     // three or more "1. B" / "2) True" pairs that are answers in the key

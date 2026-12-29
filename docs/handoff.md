@@ -649,3 +649,29 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 - 2026-11-18: Print chip on assignment rows; gemini.js cache-buster.
 - 2026-11-16: Module Publisher and Auto-Grader agents, grader check-all mode, term/week from school calendar,
   "Needs your attention" box for students (#99 to #104).
+
+## Lesson Planner run 3: Create module (tickets, 2026-12-30, planned on Opus)
+
+Fixed: no `firestore.rules` change. Post id = job id = answer-key id. Claude's content is saved as `content.json`,
+never as code. Local settings live in `LMS_PRIVATE_DIR/helper-settings.json` (header, and per section: classFolder,
+subject, learningArea, gradeLevel, chatName, chatUrl); chat links are never committed.
+
+Choices for ian to confirm: `render.js` is not used (a small wrapper calls the same app builders); no photos;
+the chat message says to open the LMS and carries no Drive link; only the PDF goes to the class folder;
+module points default to 50 (the worksheet's item count).
+
+| ID | Title and main points | Depends on |
+|---|---|---|
+| 3-1 | `post-material`: optional fixed `id` with `.create()`, repeat = `existed`, another section's id refused; `postLeak` also scans `post.texts` and `post.links` | - |
+| 3-2 | Helper states: `previewHash` (sorted keys), `claimSend` (hashes match, 12 h approval limit, `sendStartedAt`), step marks, `finishDone` with `chatSent: false` | - |
+| 3-3 | `makeItem`: settings, day from the plan, fenced untrusted text, app validators, `learnerCopy` drops every answer field before the learner file is built, key saved by job id, rubric split by the helper | 3-1 |
+| 3-4 | Private job folder (`rclone copy` + MD5, never `link`), preview, Send: check, files (copy, MD5, link learner PDF only), post | 3-2, 3-3 |
+| 3-5 | Page: Create dialog, preview, Send (approve the hash on screen), New version, Cancel, needs, Copy message, Open chat (https facebook/messenger only), "I sent it" | 3-2 |
+| 3-6 | Notes, `.claude` skills, version bump, all suites, `slop-critic`, `app-auditor` quick | all |
+
+Done when: double Send gives one post (also after a crash just after the post); no answer text in the preview,
+message or learner file; `link` is never called before Send, and never for the key or `.docx`; other teachers
+never load `agent-jobs.js`; all suites pass.
+
+Cannot be verified without ian: rclone and Google sign-in, real Drive MD5 and sharing, Word PDF from the background,
+the real app builders, the CSS chat name and link, run time and Pro limit use, the live Test Section check.
