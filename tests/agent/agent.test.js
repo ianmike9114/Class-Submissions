@@ -74,6 +74,54 @@ describe("post-material", () => {
   });
 });
 
+describe("post-material: the section's topic list", () => {
+  const topics = async (id = "sec1") => (await db.collection("sections").doc(id).get()).data().topics;
+  const posts = async () => (await db.collection("assignments").where("sectionId", "==", "sec1").get()).size;
+  const args = (over = {}) => ({ section: "sec1", title: "Loops", link: "https://drive.google.com/x", lesson: "Week 2 Day 1", ...over });
+  beforeEach(() => db.collection("sections").doc("sec1").update({ topics: ["Week 10", "Week 1"] }));
+
+  it("adds a new topic once, at the end", async () => {
+    await post.postMaterial(args());
+    await post.postMaterial(args({ title: "Loops 2" }));
+    expect(await topics()).toEqual(["Week 10", "Week 1", "Week 2 Day 1"]);
+  });
+  it("does not double an existing topic", async () => {
+    const r = await post.postMaterial(args({ lesson: "  Week 1 " }));
+    expect(r.newTopic).toBe("");
+    expect(await topics()).toEqual(["Week 10", "Week 1"]);
+  });
+  it("changes nothing for an empty lesson", async () => {
+    await post.postMaterial(args({ lesson: "   " }));
+    expect(await topics()).toEqual(["Week 10", "Week 1"]);
+  });
+  it("starts the list when the section has none", async () => {
+    await db.collection("sections").doc("sec1").set({ subjectId: "subj1", sectionName: "A", ownerEmail: OWNER });
+    await post.postMaterial(args());
+    expect(await topics()).toEqual(["Week 2 Day 1"]);
+  });
+  it("a dry run names the topic and writes nothing", async () => {
+    const before = await posts();
+    const r = await post.postMaterial(args({ dryRun: true }));
+    expect(r.newTopic).toBe("Week 2 Day 1");
+    expect(await topics()).toEqual(["Week 10", "Week 1"]);
+    expect(await posts()).toBe(before);
+  });
+  it("refuses another teacher's section", async () => {
+    await expect(post.postMaterial(args({ section: "secX" }))).rejects.toThrow(/not owned/);
+    expect(await topics("secX")).toBeUndefined();
+  });
+  it("says the post was made when only the topic could not be added", async () => {
+    const before = await posts();
+    const message = await post.postMaterial(args({ addTopicImpl: async () => { throw new Error("offline"); } })).catch((e) => e.message);
+    expect(message).toMatch(/WAS posted/);
+    expect(message).toMatch(/Do NOT post it again/);
+    expect(message).toMatch(/Week 2 Day 1/);
+    expect(await posts()).toBe(before + 1);
+    const id = message.match(/doc id (\w+)/)[1];
+    expect((await db.collection("sections").doc("sec1").get()).data().assignmentVersions[id]).toBeTypeOf("number");
+  });
+});
+
 describe("cap", () => {
   it("drops 10 per return, floor 0", () => {
     expect(cap.maxAfterReturns(50, 0)).toBe(50);
