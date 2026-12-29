@@ -119,3 +119,19 @@ export async function readDoc(path) {
   await env.withSecurityRulesDisabled(async (ctx) => { data = (await getDoc(doc(ctx.firestore(), path))).data(); });
   return data;
 }
+
+// A signed-in page where `owner` stands in for ADMIN_EMAIL, both in the page's
+// config and in the emulator's rules.
+export async function openAsAdmin(browser, email, name, { owner, supers = [], options = {} }) {
+  await setTestRules({ supers: [owner, ...supers], plannerOwner: owner });
+  const ctx = await browser.newContext({ serviceWorkers: "block", ...options });
+  const p = await ctx.newPage();
+  await blockProduction(p);
+  await useTestAdmins(p, owner, ...supers);
+  const errors = trackPageErrors(p);
+  const messages = [];
+  const answers = []; // queued replies for prompt()
+  p.on("dialog", (d) => { messages.push(d.message()); d.accept(d.type() === "prompt" ? answers.shift() : undefined); });
+  await signIn(p, email, name);
+  return { ctx, p, errors, messages, answers };
+}

@@ -76,7 +76,8 @@ export function postsForDay(plan, day, posts) {
     const t = parseTopic(post.lesson);
     if (!t || t.week !== day.week || t.day !== day.day) return false;
     const named = termNumber(post.lesson);
-    const mine = termNumber(plan.term);
+    // The subject stores its term as "1", "2" or "3".
+    const mine = /\d+/.exec(plan.term)?.[0];
     return !named || !mine || named === mine;
   });
 }

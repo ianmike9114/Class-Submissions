@@ -514,6 +514,11 @@ async function cascadeDeleteSection(sectionId) {
     if (pointer.exists() && pointer.data().sectionId === sectionId) batch.delete(pointer.ref);
   }
   await batch.commit();
+  // Its lesson plan, after the class itself: rules that are not deployed yet
+  // must not block deleting a class.
+  if (currentUser.email === ADMIN_EMAIL && state.viewAsEmail === ADMIN_EMAIL) {
+    await deleteDoc(doc(db, "lessonPlans", sectionId)).catch(() => {});
+  }
 }
 
 async function cascadeDeleteSubject(subjectId) {
@@ -2069,6 +2074,8 @@ async function openSubject(subjectId) {
   const subject = (await getDoc(doc(db, "subjects", subjectId))).data();
   state.subjectName = subject.name;
   state.subjectOwnerName = subject.ownerName || "—";
+  state.subjectTerm = subject.term || "";
+  state.subjectYear = subject.schoolYear || "";
   el("subject-view-name").textContent = `${subject.name} (${subject.gradeLevel || "—"} — SY ${subject.schoolYear || "—"} · Term ${subject.term || "—"})`;
   show("view-subject");
   return { done: loadSections() };
@@ -2570,6 +2577,46 @@ async function buildMasterListFromSection(sectionId) {
 }
 
 // ---------- assignments ----------
+// ---------- Lesson Planner (site owner, own classes only) ----------
+// The owner check is needed too: a reload reopens a viewed teacher's class as
+// "My Classes".
+function isPlannerView(section) {
+  return currentUser.email === ADMIN_EMAIL && state.viewAsEmail === ADMIN_EMAIL
+    && (section.ownerEmail || ADMIN_EMAIL) === ADMIN_EMAIL;
+}
+let planner = null; // the mounted planner card
+function closePlanner() {
+  planner?.destroy();
+  planner = null;
+  state.plan = null;
+  el("planner-card").classList.add("hidden");
+}
+async function openPlanner(sectionId) {
+  const card = el("planner-card");
+  card.classList.remove("hidden");
+  card.innerHTML = '<p class="muted">Loading the lesson plan…</p>';
+  try {
+    const { mountPlanner } = await import("./planner-ui.js?v=1");
+    if (state.sectionId !== sectionId || planner) return;
+    planner = mountPlanner(card, {
+      ownerEmail: ADMIN_EMAIL, sectionId, term: state.subjectTerm, schoolYear: state.subjectYear,
+      posts: state.sectionPosts?.sectionId === sectionId ? state.sectionPosts.posts : null,
+      openPost: openAssignment,
+      onPlan: (plan) => { state.plan = plan; },
+    });
+  } catch (err) {
+    console.error(err);
+    if (state.sectionId === sectionId) card.innerHTML = '<p class="muted">The lesson planner could not load. Refresh to try again.</p>';
+  }
+}
+function setSectionPosts(sectionId, posts) {
+  state.sectionPosts = { sectionId, posts };
+  planner?.setPosts(posts);
+}
+const plannerPost = (id, a) => ({
+  id, title: a.title || "", lesson: a.lesson || "", planDay: a.planDay || "", type: a.type || "", dueDate: a.dueDate || "",
+});
+
 async function openSection(sectionId) {
   state.sectionId = sectionId;
   state.assignmentId = null;
@@ -2582,10 +2629,11 @@ async function openSection(sectionId) {
   // Managed, ordered topics for this section (groups the student outline).
   state.topics = Array.isArray(section.topics) ? section.topics.slice() : [];
   state.autoOrder = section.autoOrder === true;
-  // Only the primary owner, on their own class, may switch it. The owner check
-  // is needed too: a reload reopens a viewed teacher's class as "My Classes".
-  el("auto-order-row").classList.toggle("hidden", !(currentUser.email === ADMIN_EMAIL
-    && state.viewAsEmail === ADMIN_EMAIL && (section.ownerEmail || ADMIN_EMAIL) === ADMIN_EMAIL));
+  // Only the primary owner, on their own class, may switch it.
+  el("auto-order-row").classList.toggle("hidden", !isPlannerView(section));
+  closePlanner();
+  state.sectionPosts = null;
+  if (isPlannerView(section)) openPlanner(sectionId); // not awaited: the page must not wait for it
   renderTopicsPanel();
   refreshLessonSelects();
 
@@ -3266,12 +3314,14 @@ document.addEventListener("click", (e) => {
 
 let assignmentsRenderSeq = 0; // drops late pending-badge fills from a superseded loadAssignments()
 async function loadAssignments() {
-  const q = query(collection(db, "assignments"), where("sectionId", "==", state.sectionId));
+  const sectionId = state.sectionId;
+  const q = query(collection(db, "assignments"), where("sectionId", "==", sectionId));
   // Pending-count badges are best-effort and filled in after the list is drawn
   // (they need the all-pending-submissions read, which can be slow); only the
   // assignments query gates the first paint.
   const snap = await getDocs(q);
   const assignmentsLoadId = ++assignmentsRenderSeq;
+  if (state.sectionId === sectionId) setSectionPosts(sectionId, snap.docs.map((d) => plannerPost(d.id, d.data())));
   backfillAssignmentVersions(state.sectionId, snap.docs.map((d) => d.id)); // not awaited - background, once per section
   // Materials aren't graded activities - keep them out of the Written/
   // Performance points overview.
@@ -4159,6 +4209,12 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
   if (!done) return;
   toast("Saved.");
   await openAssignment(assignmentId);
+  // Back does not reload the class list, so the planner is told here.
+  const cached = state.sectionPosts?.posts.find((p) => p.id === assignmentId);
+  if (cached) {
+    Object.assign(cached, { title: payload.title, lesson: payload.lesson, dueDate: payload.dueDate ?? cached.dueDate });
+    planner?.setPosts(state.sectionPosts.posts);
+  }
 });
 
 function renderScoresSummary(submissions, totalPoints) {

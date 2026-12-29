@@ -6,7 +6,7 @@
 
 import { test, expect } from "@playwright/test";
 import { doc, setDoc, updateDoc, getDoc, collection, getDocs } from "firebase/firestore";
-import { PROJECT, testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, setTestRules, addSuperAdmin, useTestAdmins, seedDocs, readDoc } from "./helpers.js";
+import { PROJECT, testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, setTestRules, openAsAdmin, addSuperAdmin, seedDocs, readDoc } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
 const TEACHER2 = "teacher.two@test.com";
@@ -1131,19 +1131,8 @@ const post = (title, lesson, createdAt, extra = {}) => ({
   sectionId: "order-sec", ownerEmail: OWNER, title, lesson, createdAt, type: "material", ...extra,
 });
 
-async function openAs(browser, email, name, options = {}) {
-  await setTestRules({ supers: [OWNER, SUPER], plannerOwner: OWNER });
-  const ctx = await browser.newContext({ serviceWorkers: "block", ...options });
-  const p = await ctx.newPage();
-  await blockProduction(p);
-  await useTestAdmins(p, OWNER, SUPER);
-  const errors = trackPageErrors(p);
-  const messages = [];
-  const answers = []; // queued replies for prompt()
-  p.on("dialog", (d) => { messages.push(d.message()); d.accept(d.type() === "prompt" ? answers.shift() : undefined); });
-  await signIn(p, email, name);
-  return { ctx, p, errors, messages, answers };
-}
+const openAs = (browser, email, name, options = {}) =>
+  openAsAdmin(browser, email, name, { owner: OWNER, supers: [SUPER], options });
 
 async function openSectionPage(p, subject) {
   await p.waitForURL(/teacher\.html/);

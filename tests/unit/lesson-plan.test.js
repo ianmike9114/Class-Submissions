@@ -80,6 +80,10 @@ describe("posts and status", () => {
       post({ id: "g", lesson: "Week 5 Day 1", planDay: "other" })];
     expect(postsForDay(plan(), d, posts).map((p) => p.id)).toEqual(["a", "b", "f"]);
   });
+  it("reads a term stored as a bare number", () => {
+    const posts = [post({ id: "a", lesson: "Term 3 Week 5 Day 1" }), post({ id: "b", lesson: "Term 2 Week 5 Day 1" })];
+    expect(postsForDay(plan({ term: "2" }), d, posts).map((p) => p.id)).toEqual(["b"]);
+  });
   it("says posted, taught, behind or not made", () => {
     const status = (dd, posts, today) => dayStatus(plan(), dd, posts, today);
     expect(status(d, [post({ planDay: "w5d1" })], WED2)).toBe("posted");
