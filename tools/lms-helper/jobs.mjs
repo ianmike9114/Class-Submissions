@@ -117,7 +117,18 @@ export const finishReady = (ref, runId, preview, type) => ifHeld(ref, runId, ["w
   state: "ready", preview, ...(type === "makeItem" && { previewHash: hashOf(preview) }),
   claim: FieldValue.delete(), updatedAt: stamp(),
 });
-export const finishNeeds = (ref, runId, reason) => ifHeld(ref, runId, ANY_RUN, needs(REASONS[reason] ? reason : "error"));
+// A send that stopped before there was a post has put nothing in front of
+// learners, so ian may cancel it or make a new version again.
+export function finishNeeds(ref, runId, reason) {
+  return db.runTransaction(async (tx) => {
+    const job = (await tx.get(ref)).data();
+    if (!ANY_RUN.includes(job?.state) || job.claim?.runId !== runId) return false;
+    const unposted = job.state === "sending" && !(await tx.get(db.collection("assignments").doc(ref.id))).exists;
+    const reset = unposted ? { sendStartedAt: FieldValue.delete(), step: FieldValue.delete(), result: FieldValue.delete() } : {};
+    tx.update(ref, { ...needs(REASONS[reason] ? reason : "error"), ...reset });
+    return true;
+  });
+}
 const resultFields = (result) => Object.fromEntries(Object.entries(result || {}).map(([k, v]) => [`result.${k}`, v]));
 export const saveStep = (ref, runId, step, result) =>
   ifHeld(ref, runId, ["sending"], { step, ...resultFields(result), updatedAt: stamp() });

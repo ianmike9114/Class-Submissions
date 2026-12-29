@@ -23,6 +23,18 @@ export function learnerCopy(data) {
   return Object.fromEntries(Object.entries(data).filter(([k]) => !ANSWER_FIELDS.includes(k)).map(([k, v]) => [k, learnerCopy(v)]));
 }
 
+// A matching activity whose columns are already in order gives itself away.
+export function mixMatching(node) {
+  if (Array.isArray(node)) return node.forEach(mixMatching);
+  if (!node || typeof node !== "object") return;
+  const { type, columnB, correctPairs } = node;
+  if (type === "matching" && columnB?.length > 1 && correctPairs?.every((right, i) => right === i)) {
+    node.columnB = [...columnB.slice(1), columnB[0]];
+    node.correctPairs = correctPairs.map((i) => (i + columnB.length - 1) % columnB.length);
+  }
+  Object.values(node).forEach(mixMatching);
+}
+
 const strings = (v) => (typeof v === "string" ? [v] : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
 
 const RUBRIC_LEVELS = ["100%", "75%", "50%", "25%"].map((points, i) => ({ points, label: ["Excellent", "Proficient", "Developing", "Beginning"][i] }));
@@ -169,7 +181,10 @@ export async function makeFiles(job, { dir, at = () => {} }, { run = runClaude, 
   at("answered");
 
   let key = null;
+  data = app.module.humanizeModuleData?.(data) ?? data; // the app's own wording clean-up
+  mixMatching(data);
   if (kind === "performance") {
+    if (day.competency) data.melc = { text: day.competency }; // ian's words, not Claude's
     delete data.teacherNotes; // for the teacher, never in a learner file
     data = splitRubric(data, points);
   } else {

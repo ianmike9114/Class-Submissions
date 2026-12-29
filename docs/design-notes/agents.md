@@ -150,3 +150,7 @@ first and posts nothing when there is no plan or no such day. See `lesson-planne
 ## Laptop helper
 `tools/lms-helper/` does the Lesson Planner jobs (today: the BOW day split). It reuses `admin.mjs` and the owner
 lock. Setup: `tools/lms-helper/README.md`; job rules: `lesson-planner.md`.
+
+## Planner posts
+The planner's Create and Send post through `post-material.mjs` with a fixed id (the job id). Its leak check
+also reads the preview's rubric, chat message and file links.

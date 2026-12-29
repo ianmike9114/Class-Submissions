@@ -101,7 +101,20 @@ describe("sending", () => {
     const broken = async (job, { save }) => { await save("files", { link: "L" }); throw new Error("secret detail"); };
     expect(await run({ senders: { makeItem: broken } })).toBe("needs");
     const job = await data();
-    expect([job.state, job.step, job.reason]).toEqual(["needs", "files", jobs.REASONS.sendError]);
+    // Nothing was posted, so it can be cancelled or redone.
+    expect([job.state, job.step, job.sendStartedAt, job.reason]).toEqual(["needs", undefined, undefined, jobs.REASONS.sendError]);
+    await ref().update({ state: "approved", approvedAt: Timestamp.now() });
+    expect(await run({ runId: "run2" })).toBe("done");
+    expect(sent).toEqual(["files", "post"]);
+  });
+
+  it("stays sent once there is a post, and continues after its saved step", async () => {
+    await approved();
+    await db.collection("assignments").doc(ID).set({ sectionId: "sec1" });
+    const broken = async (job, { save }) => { await save("files", { link: "L" }); throw new Error("x"); };
+    await run({ senders: { makeItem: broken } });
+    const job = await data();
+    expect(job.step).toBe("files");
     expect(job.sendStartedAt).toBeTruthy();
     await ref().update({ state: "approved", approvedAt: Timestamp.now() });
     expect(await run({ runId: "run2" })).toBe("done");

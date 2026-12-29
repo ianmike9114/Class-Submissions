@@ -104,6 +104,14 @@ describe("create, then send", () => {
     expect(keys.loadKey(ID).parts).toHaveLength(2);
   });
 
+  it("asks for no submission on a reading-only module", async () => {
+    await ref().update({ "params.kind": "module", "params.points": 0 });
+    const full = { ...WORKSHEET, learningCompetency: "c" };
+    expect(await run({ handlers: { makeItem: items.makeItem({ ...use(), run: async () => ({ ok: true, data: structuredClone(full) }) }) } })).toBe("ready");
+    const { preview } = await data();
+    expect(`${preview.instructions} ${preview.message}`).not.toMatch(/submit|answer/i);
+  });
+
   it("gives one post on a double Send, linking only the class PDF", async () => {
     await run();
     await approve();
@@ -134,6 +142,7 @@ describe("create, then send", () => {
     for (const [path, file] of drive) if (path.endsWith("learner.pdf")) drive.set(path, { ...file, md5: "changed" });
     expect(await run({ runId: "run2" })).toBe("needs");
     expect((await data()).reason).toBe(jobs.REASONS.drive);
+    expect((await data()).sendStartedAt).toBeUndefined(); // ian can still cancel
     expect(links()).toEqual([]);
     expect(await posts()).toEqual([]);
   });

@@ -137,7 +137,7 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
         ${row("Answer key (only you)", p.keyFolder)}
       </dl>
       <p class="muted">Nothing is posted until you press Send. You send the chat message yourself.</p>
-      <label for="planner-item-again">For a new version, say what to change</label><textarea id="planner-item-again" maxlength="500"></textarea>
+      <label for="planner-item-again">New version makes a fresh one. Add to your note (optional)</label><textarea id="planner-item-again" maxlength="500"></textarea>
       <div class="planner-actions">
         <button type="button" class="planner-btn" id="planner-item-send">Send</button>
         <button type="button" class="secondary planner-btn" id="planner-item-new">New version</button>
@@ -146,7 +146,7 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
     act("#planner-item-send", () => approveJob(job.id, job.previewHash), "It was not accepted. Check the preview again.");
     act("#planner-item-new", () => reviseJob(job.id, w.id, {
       ownerEmail, uid: auth.currentUser.uid, type: "makeItem", sectionId, dayId: day.id,
-      params: { ...job.params, note: body.querySelector("#planner-item-again").value.trim() },
+      params: { ...job.params, note: [job.params?.note, body.querySelector("#planner-item-again").value.trim()].filter(Boolean).join("\n").slice(-500) },
     }), "It already started.");
     act("#planner-item-cancel", () => cancelJob(job.id), "It already started.");
   }

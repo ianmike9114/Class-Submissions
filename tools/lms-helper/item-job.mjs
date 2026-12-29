@@ -58,7 +58,7 @@ function chatMessage({ subject, label, lesson, topic, instructions, points, due 
     `📚 ${subject}: ${label} (${lesson}) is now posted!`,
     `Topic: ${topic}`,
     "",
-    points > 0 ? instructions : "Please read this before our next class.",
+    instructions,
     points > 0 ? `Points: ${points}` : "",
     points > 0 && due ? `Due: ${dateText(due, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}` : "",
     "",
@@ -77,7 +77,9 @@ export function makeItem(over = {}) {
     if (made.needs) return made;
     const { day, data, key, points } = made;
     const { kind, dueDate } = job.params;
-    const { label, component, instructions } = KINDS[kind];
+    const { label, component } = KINDS[kind];
+    // Reading only: there is no Submit button, so nothing may ask for one.
+    const instructions = points > 0 ? KINDS[kind].instructions : "Read the module before our next class.";
     const lesson = `Week ${day.week} Day ${day.day}`;
     const title = kind === "performance" ? String(data.title).trim() : `${label} ${day.week}.${day.day}: ${day.topic}`;
     const classDir = fill(use.layout.studentPath, {

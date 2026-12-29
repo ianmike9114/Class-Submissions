@@ -61,3 +61,19 @@ revert the merge; no other data depends on the plan and the rules can stay.
 - The Add plan screen listens only while it is open. Typed rows work without the laptop.
 - "Offline" means no `agentStatus` write for over 11 minutes (the helper writes every 5).
 - Setup and limits: `tools/lms-helper/README.md`.
+
+## Create one item (run 3)
+- A day card's **Create** makes a `makeItem` job. `js/planner-item.js` listens only while its dialog is open.
+- Claude answers in JSON only, with the full shape given per kind (a loose schema returns empty values).
+  `tools/lms-helper/make-item.mjs` checks it with the module app's validators and saves it as `content.json`,
+  never as code. The app's own builders make the `.docx` (`render-item.cjs`); `render.js` is not used.
+- The learner file is built from a copy with every answer field removed. The key is saved privately under the
+  job id, which becomes the post id, so a repeat cannot add a second post.
+- Send approves the hash of the preview on screen. The helper then copies the learner PDF to the class
+  folder, makes its link and posts. A Send that stops before there is a post goes back to the preview. Once
+  there is a post, "Try again" continues and there is no Cancel.
+- The chat message is copied and sent by hand. It says to open the LMS and carries no Drive link.
+- Limits: no photos; the worksheet is always 50 items (other points only warn); only the PDF reaches learners;
+  one card at a time. "New version" makes a fresh item, not an edit of the last one. The app's "What I Know"
+  text mentions an Answer Key that learners do not get. A long answer quoted in a lesson paragraph is not
+  detected in the learner file.

@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
-import { learnerCopy, makeFiles, splitRubric } from "../../tools/lms-helper/make-item.mjs";
+import { learnerCopy, makeFiles, mixMatching, splitRubric } from "../../tools/lms-helper/make-item.mjs";
 import { chatLink, loadSettings } from "../../tools/lms-helper/settings.mjs";
 
 const WORKSHEET = {
@@ -62,6 +62,13 @@ describe("the learner's copy", () => {
     }
     expect(text).not.toContain("hard disk");
     expect(text).toContain("Which part?");
+  });
+
+  it("does not leave a matching activity in answer order", () => {
+    const activity = { type: "matching", columnA: ["a", "b", "c"], columnB: ["A", "B", "C"], correctPairs: [0, 1, 2] };
+    mixMatching({ activities: [activity] });
+    expect(activity.columnB).toEqual(["B", "C", "A"]);
+    expect(activity.correctPairs.map((i) => activity.columnB[i])).toEqual(["A", "B", "C"]);
   });
 
   it("is the only content the learner file is built from, and the key covers every part", async () => {
