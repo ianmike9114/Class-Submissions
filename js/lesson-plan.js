@@ -1,7 +1,7 @@
 // Lesson plan dates, "Behind" and No class moves. No page code and no Firebase,
 // so it is all unit tested. Dates are "YYYY-MM-DD" text, worked out in UTC.
 // Weekdays: 0 = Sunday to 6 = Saturday. Nothing here changes its inputs.
-import { parseTopic } from "./topic-order.js?v=1";
+import { parseTopic } from "./topic-order.js?v=2";
 
 const DAY_MS = 86400000;
 const toMs = (date) => Date.parse(date + "T00:00:00Z");
@@ -36,6 +36,7 @@ export function isClassDay(plan, date) {
 const byWeekDay = (a, b) => a.week - b.week || a.day - b.day;
 const mondayOf = (date) => addDays(date, -((weekdayOf(date) + 6) % 7));
 const SEARCH_DAYS = 400;
+const MAX_NO_CLASS = 200; // the same limit as firestore.rules
 
 // Fills only blank dates, in week then day order. Teaching week N is the Nth
 // calendar week of the term that has a class day, so a break week does not count.
@@ -107,6 +108,7 @@ export function noClassMoves(plan, posts, from, to = from) {
   if (!dates.length) {
     return { error: "There is no class to cancel there (not a class day, or already marked No class)." };
   }
+  if (plan.noClass.length + dates.length > MAX_NO_CLASS) return { error: "That is too many No class dates. Check the dates." };
   const off = new Set(dates);
   const unposted = (d) => !postsForDay(plan, d, posts).length;
   const movable = plan.days.filter((d) => !d.taught && d.date && (off.has(d.date) || (d.date > from && unposted(d))));
@@ -184,7 +186,8 @@ export function mergeRows(plan, rows, posts) {
     } else if (days[at].taught || postsForDay(plan, days[at], posts).length) {
       kept.push({ id: days[at].id, week: row.week, day: row.day });
     } else {
-      days[at] = { ...days[at], ...fields, date: row.date || days[at].date };
+      // A blank competency or date keeps what is already there.
+      days[at] = { ...days[at], ...fields, competency: fields.competency || days[at].competency, date: row.date || days[at].date };
     }
   }
   return { plan: { ...plan, days }, kept };

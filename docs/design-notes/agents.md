@@ -141,3 +141,8 @@ Drive folder (`LMS_BACKUP_DIR`, default `G:\My Drive\LMS Backups\`), one `YYYY-M
 submission docs are never downloaded; skips quizzes/materials), then grades each assignment in turn and shows one
 combined review table. Nothing is published until ian says OK. His corrections are appended (no student names) to
 `.claude/Skills/lms-auto-grader/references/calibration.md`, which every run reads first. Unit test: `tests/unit/pending.test.js`.
+
+## Lesson plan days
+
+`post-material.mjs --plan-day "Week N Day M"` (or a day id) sets `planDay` on the post. It reads `lessonPlans/{section}`
+first and posts nothing when there is no plan or no such day. See `lesson-planner.md`.

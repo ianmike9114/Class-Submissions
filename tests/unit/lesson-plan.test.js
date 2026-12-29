@@ -143,6 +143,9 @@ describe("noClassMoves", () => {
     ["a day without class", plan(), "2030-07-02", "2030-07-02"],
     ["a bad date", plan(), "soon", "soon"],
   ])("refuses %s", (_, p, from, to) => expect(noClassMoves(p, [], from, to).error).toBeTruthy());
+  it("refuses a range that would not fit in a plan, such as a mistyped year", () => {
+    expect(noClassMoves(plan({ classDays: [1, 2, 3, 4, 5] }), [], "2030-07-01", "2031-07-01").error).toMatch(/Check the dates/);
+  });
   it("changes none of its inputs", () => {
     const p = plan({ days: four() });
     const copy = structuredClone(p);
@@ -164,6 +167,10 @@ describe("rows", () => {
   });
   it("flags the same week and day twice", () => {
     expect(validateRows([row(), row()]).map((e) => e.index)).toEqual([1]);
+  });
+  it("keeps a competency that was left blank on a retyped row", () => {
+    const p = plan({ days: [day(1, 1, MON1, { competency: "Old words" })] });
+    expect(mergeRows(p, [row({ topic: "Fixed" })], []).plan.days[0].competency).toBe("Old words");
   });
   it("adds new days, updates open ones, and leaves posted or taught ones", () => {
     const p = plan({ days: [day(1, 1, MON1), day(1, 2, WED1, { taught: true }), day(2, 1, MON2)] });

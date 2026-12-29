@@ -337,3 +337,31 @@ test("a post can be linked to a day, changed and cleared", async ({ browser }) =
   for (const one of ids) expect("planDay" in (await readDoc(`assignments/${one}`))).toBe(false);
   await teacher.ctx.close();
 });
+
+test("a chosen plan day is not carried to another class, and typed rows are not lost by accident", async ({ browser }) => {
+  await seedDocs({
+    ...klass("first", "E2E First"), "lessonPlans/first-sec": plan("first-sec", { days: [lesson("onlyfirst", 1, 1, day(5))] }),
+    ...klass("other", "E2E Other"), "lessonPlans/other-sec": plan("other-sec", { days: [lesson("onlyother", 1, 1, day(5))] }),
+  });
+  const { ctx, p, errors, messages } = await open(browser, OWNER);
+  await openClass(p, "E2E First");
+  await expect(dayCard(p, "onlyfirst")).toBeVisible();
+  await p.locator("#view-section summary", { hasText: "Create" }).click();
+  await p.locator("[data-create-type=material]").click();
+  await p.locator("#assignment-plan-day").selectOption("onlyfirst");
+  await p.locator("#back-to-subject").click();
+  await p.locator("#back-to-subjects").click();
+  await openClass(p, "E2E Other");
+  await expect(dayCard(p, "onlyother")).toBeVisible();
+  await expect(p.locator("#assignment-plan-day")).toHaveValue("");
+  await expect(p.locator("#assignment-plan-day option", { hasText: "Linked day" })).toHaveCount(0);
+
+  await p.locator("#planner-add").click();
+  await expect(p.locator('.planner-row [data-field="day"]')).toHaveValue("2");
+  await p.locator('.planner-row [data-field="topic"]').fill("Half typed");
+  await p.locator("#planner-add-back").click(); // the dialog handler accepts
+  expect(messages.join(" | ")).toContain("Leave without saving");
+  await expect(p.locator("#planner-add")).toBeFocused();
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});

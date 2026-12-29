@@ -102,6 +102,7 @@ if (isMain(import.meta.url)) {
   const a = parseArgs();
   const str = (v) => (v === true || v === undefined ? "" : String(v));
   try {
+    if (a["plan-day"] === true) throw new Error('--plan-day needs a day, for example --plan-day "Week 1 Day 3". Nothing was posted.');
     const r = await postMaterial({
       section: a.section, title: a.title, link: a.link, lesson: str(a.lesson), instructions: str(a.instructions),
       allowDownload: !!a["allow-download"], protectFile: !!a["protect-file"],

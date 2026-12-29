@@ -11,7 +11,7 @@ import { runCode } from "./runner.js?v=1";
 import { codeBlockHtml, highlightWithin } from "./highlight.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
-import { weekGroups, byFirstPost } from "./topic-order.js?v=1";
+import { weekGroups, byFirstPost } from "./topic-order.js?v=2";
 import { seededShuffle, quizDeadlineMs, servedQuestions, QUIZ_BREACH_LIMIT, isSplitWindow, hasSecondScreen } from "./quiz.js?v=9";
 import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
@@ -2794,7 +2794,7 @@ el("sign-out").addEventListener("click", signOutUser);
 // while the student has unsaved photos, typed code/link, or a quiz on screen
 // (then a toast asks them to refresh after submitting). A sessionStorage marker
 // stops a reload loop if a cached shell keeps serving the old version.
-const APP_VERSION = 21;
+const APP_VERSION = 22;
 let versionToastShown = false;
 
 function hasTypedWork() {

@@ -9,7 +9,7 @@ import { escAttr as esc } from "./shared.js?v=5";
 import {
   todayPH, addDays, weekdayOf, emptyPlan, proposeDates, postsForDay, dayStatus, behindDays,
   noClassMoves, applyNoClass, validateRows, mergeRows,
-} from "./lesson-plan.js?v=1";
+} from "./lesson-plan.js?v=2";
 
 const FIELDS = ["ownerEmail", "sectionId", "term", "schoolYear", "termStart", "termEnd", "classDays", "noClass", "days"];
 const WEEKDAYS = [["Mon", 1], ["Tue", 2], ["Wed", 3], ["Thu", 4], ["Fri", 5], ["Sat", 6], ["Sun", 0]];
@@ -29,7 +29,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
   let alive = true;
   let plan = null; // null until loaded
   let view = "cards";
-  let saving = false;
+  let queue = Promise.resolve(); // saves run one after another
   let dialog = null;
   let message = "";
   const open = new Map(); // week -> open, as the teacher left it
@@ -38,6 +38,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
 
   async function load() {
     const snap = await getDoc(ref);
+    if (!alive) return; // the teacher is already on another class
     plan = snap.exists() ? snap.data() : emptyPlan({ ownerEmail, sectionId, term, schoolYear });
     onPlan?.(plan);
   }
@@ -61,11 +62,14 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
 
   // One write of the whole plan, only if nobody else saved since we read it.
   // Returns false (and says why) when nothing was saved.
-  async function savePlan(change) {
-    if (saving) return false;
-    saving = true;
+  function savePlan(change) {
+    const run = queue.then(() => writePlan(change));
+    queue = run;
+    return run;
+  }
+  async function writePlan(change) {
+    const base = plan;
     try {
-      const base = plan;
       const next = change(base);
       const rev = base.rev + 1;
       await runTransaction(db, async (tx) => {
@@ -79,14 +83,14 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
       return true;
     } catch (err) {
       // A newer save can reach the rules first, which then refuse this one.
-      const stale = err?.message === "plan-conflict" || err?.code === "permission-denied";
-      if (stale) await load().catch(() => {});
-      message = stale
+      // The same refusal for the plan we still have is something else.
+      const refused = err?.code === "permission-denied";
+      if (refused || err?.message === "plan-conflict") await load().catch(() => {});
+      message = err?.message === "plan-conflict" || (refused && plan.rev !== base.rev)
         ? "This plan was changed on another screen. The latest is shown, please try again."
-        : "Couldn't save. Check your connection and try again.";
+        : refused ? "The plan was not accepted, so nothing was saved."
+          : "Couldn't save. Check your connection and try again.";
       return false;
-    } finally {
-      saving = false;
     }
   }
 
@@ -175,6 +179,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     if (fill) fill.onclick = async () => {
       await savePlan((p) => ({ ...p, days: proposeDates(p.days, p) }));
       render();
+      $("#planner-add")?.focus(); // the button that had focus may be gone
     };
     const first = $("#planner-first-late");
     if (first) first.onclick = () => {
@@ -259,7 +264,8 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     box.querySelector("#planner-edit-remove").onclick = (e) => {
       if (postsForDay(plan, day, posts || []).length) { note.textContent = "Change those posts first."; return; }
       if (!confirm(`Remove ${label(day)} from the plan?`)) return;
-      saveFrom(box, e.target, (p) => ({ ...p, days: p.days.filter((d) => d.id !== id) }));
+      saveFrom(box, e.target, (p) => ({ ...p, days: p.days.filter((d) => d.id !== id) }))
+        .then((ok) => { if (ok) $("#planner-add")?.focus(); });
     };
   }
 
@@ -366,6 +372,12 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     return added;
   }
 
+  // The next lesson after one: the next day, or Day 1 of the next week.
+  function after(prev) {
+    if (!prev || !prev.week || !prev.day) return { week: 1, day: 1 };
+    return prev.day < (plan.classDays.length || 5) ? { week: prev.week, day: prev.day + 1 } : { week: prev.week + 1, day: 1 };
+  }
+
   function showAdd() {
     view = "add";
     message = "";
@@ -379,11 +391,13 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
         <button type="button" class="planner-btn" id="planner-rows-save">Save plan</button>
       </div></div>`;
     const last = [...plan.days].sort(byWeekDay).at(-1);
-    addRow(last ? { week: last.week, day: last.day + 1 } : { week: 1, day: 1 });
-    $("#planner-add-back").onclick = () => { view = "cards"; message = ""; render(); $("#planner-add")?.focus(); };
+    addRow(after(last));
+    $("#planner-add-back").onclick = () => {
+      if (readRows().some((r) => r.topic || r.competency) && !confirm("Leave without saving these rows?")) return;
+      view = "cards"; message = ""; render(); $("#planner-add")?.focus();
+    };
     $("#planner-row-add").onclick = () => {
-      const prev = readRows().at(-1);
-      addRow(prev ? { week: prev.week, day: prev.day + 1 } : { week: 1, day: 1 }).querySelector('[data-field="topic"]').focus();
+      addRow(after(readRows().at(-1))).querySelector('[data-field="topic"]').focus();
     };
     $("#planner-rows-save").onclick = saveRows;
     $('[data-field="topic"]').focus();
@@ -400,9 +414,10 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     }
     message = !rows.length ? "Add a row first."
       : errors.length ? "Fix the marked rows."
-      : mergeRows(plan, rows, posts || []).plan.days.length > MAX_DAYS ? `A plan holds up to ${MAX_DAYS} lessons.` : "";
+      : !posts ? "The posts are still loading. Try again in a moment."
+      : mergeRows(plan, rows, posts).plan.days.length > MAX_DAYS ? `A plan holds up to ${MAX_DAYS} lessons.` : "";
     say();
-    if (message || !posts) return;
+    if (message) return;
     const button = e.target;
     button.disabled = true;
     let kept = [];

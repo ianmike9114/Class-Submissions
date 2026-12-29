@@ -19,7 +19,7 @@ import { toEmbedUrl, toPrintUrl, openInChromeButton, wireOpenInChromeButtons, ex
 import { loadWorkbook, readExamScores, pickBestSheet } from "./class-record.js?v=2";
 import { runCode } from "./runner.js?v=1";
 import { loadBank, weeksOf, toAssignmentFields } from "./activity-bank.js?v=1";
-import { sortTopics, applyTopicOp, byFirstPost, parseTopic } from "./topic-order.js?v=1";
+import { sortTopics, applyTopicOp, byFirstPost, parseTopic } from "./topic-order.js?v=2";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
 import { setScreenshotBlock } from "./app-bridge.js?v=4";
@@ -2589,7 +2589,9 @@ function closePlanner() {
   planner?.destroy();
   planner = null;
   state.plan = null;
-  refreshPlanDaySelects();
+  // A day picked for one class must never be saved on another class's post.
+  planDayPicked = false;
+  for (const prefix of ["assignment", "edit-assignment"]) fillPlanDaySelect(prefix, "");
   el("planner-card").classList.add("hidden");
 }
 async function openPlanner(sectionId) {
@@ -2597,7 +2599,7 @@ async function openPlanner(sectionId) {
   card.classList.remove("hidden");
   card.innerHTML = '<p class="muted">Loading the lesson plan…</p>';
   try {
-    const { mountPlanner } = await import("./planner-ui.js?v=1");
+    const { mountPlanner } = await import("./planner-ui.js?v=2");
     if (state.sectionId !== sectionId || planner) return;
     planner = mountPlanner(card, {
       ownerEmail: ADMIN_EMAIL, sectionId, term: state.subjectTerm, schoolYear: state.subjectYear,
@@ -2622,6 +2624,8 @@ async function openSection(sectionId) {
   state.sectionId = sectionId;
   state.assignmentId = null;
   const section = await loadSection(sectionId);
+  // Another class was opened while this one was loading.
+  if (state.sectionId !== sectionId) return { done: Promise.resolve() };
   el("section-view-name").textContent = section.sectionName;
   // Kept on state so loadAssignments() can build a shareable announcement
   // (title + class + due + join link) without re-fetching the section.
@@ -2713,7 +2717,11 @@ el("assignment-plan-day").addEventListener("change", () => { planDayPicked = tru
 function matchPlanDay() {
   if (planDayPicked || !state.plan) return;
   const topic = parseTopic(el("assignment-lesson").value);
-  const day = topic && state.plan.days.find((d) => d.week === topic.week && d.day === topic.day);
+  // As the cards do: a topic that names another term is not this term's day.
+  const named = /\bterm\s*(\d+)/i.exec(el("assignment-lesson").value)?.[1];
+  const mine = /\d+/.exec(state.plan.term)?.[0];
+  const day = topic && (!named || !mine || named === mine)
+    && state.plan.days.find((d) => d.week === topic.week && d.day === topic.day);
   el("assignment-plan-day").value = day ? day.id : "";
 }
 el("assignment-lesson").addEventListener("change", matchPlanDay);
