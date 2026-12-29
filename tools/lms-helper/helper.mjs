@@ -7,12 +7,12 @@ import { checkThisComputer, report } from "./doctor.mjs";
 import { takeLock } from "./lock.mjs";
 import { isMain } from "../lms-agent/cli.mjs";
 
-export const VERSION = 1;
+export const VERSION = 2;
 const BEAT_MS = 5 * 60000;
 
 const log = (...parts) => console.log(new Date().toISOString(), ...parts);
 
-export async function startHelper({ jobsDir, handlers, senders = {}, say = log, retryMs = 60000, pollMs = 60000 }) {
+export async function startHelper({ jobsDir, handlers, senders = {}, tidy = null, say = log, retryMs = 60000, pollMs = 60000 }) {
   // Imported here, so a missing setting is reported by the check, not thrown.
   const { db, FieldValue, OWNER_EMAIL } = await import("../lms-agent/admin.mjs");
   const jobs = await import("./jobs.mjs");
@@ -44,6 +44,16 @@ export async function startHelper({ jobsDir, handlers, senders = {}, say = log, 
     }
   }
 
+  // Clearing old tables and folders never runs beside a job.
+  async function clean() {
+    if (!tidy || busy || stopped) return;
+    busy = true;
+    try { await tidy(); }
+    catch (e) { say("cleanup failed", e.code || e.name); }
+    finally { busy = false; }
+    await work();
+  }
+
   function listen() {
     unsubscribe = db.collection("agentJobs")
       .where("ownerEmail", "==", OWNER_EMAIL).where("state", "in", ["waiting", "working", "approved", "sending"])
@@ -57,8 +67,9 @@ export async function startHelper({ jobsDir, handlers, senders = {}, say = log, 
     .set({ lastSeen: FieldValue.serverTimestamp(), version: VERSION })
     .catch((e) => say("status not written", e.code || e.name));
   await beat();
+  await clean();
   listen();
-  const timers = [setInterval(beat, BEAT_MS), setInterval(work, pollMs)]; // the second picks up expired claims
+  const timers = [setInterval(beat, BEAT_MS), setInterval(work, pollMs), setInterval(clean, 3600000)]; // the second picks up expired claims
   say("helper started");
 
   return () => {
@@ -83,10 +94,14 @@ if (isMain(import.meta.url)) {
   }
   const { splitBow } = await import("./split-bow.mjs");
   const { makeItem, sendItem } = await import("./item-job.mjs");
+  const { checkAll, publishCheck, undoPublish } = await import("./check-job.mjs");
+  const { sweep } = await import("./sweep.mjs");
+  const [jobsDir, checksDir, undoDir] = ["jobs", "checks", "undo"].map((d) => join(process.env.LMS_HELPER_DIR, d));
   const stop = await startHelper({
-    jobsDir: join(process.env.LMS_HELPER_DIR, "jobs"),
-    handlers: { splitBow: splitBow(), makeItem: makeItem() },
-    senders: { makeItem: sendItem() },
+    jobsDir,
+    handlers: { splitBow: splitBow(), makeItem: makeItem(), checkAll: checkAll({ checksDir }), undoPublish: undoPublish({ undoDir }) },
+    senders: { makeItem: sendItem(), checkAll: publishCheck({ checksDir, undoDir }) },
+    tidy: () => sweep({ jobsDir, checksDir, undoDir }),
   });
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => { stop(); release(); process.exit(0); });

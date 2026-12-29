@@ -12,6 +12,7 @@ export async function undoRun({ audit, dryRun = false, at = () => {} }) {
   const summary = { restored: [], already: [], skipped: [], errors: [] };
   for (const [submissionId, lines] of groups) {
     const ref = db.collection("submissions").doc(submissionId);
+    let handled = false;
     try {
       const out = await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
@@ -36,7 +37,7 @@ export async function undoRun({ audit, dryRun = false, at = () => {} }) {
       if (out.skip) { summary.skipped.push({ submissionId, reason: out.skip }); continue; }
       (out.already ? summary.already : summary.restored).push({ submissionId });
       if (dryRun) continue;
-      at("restored", submissionId);
+      handled = true;
       // Delete only the archive docs this run created (owner-checked first).
       for (const l of lines.filter((x) => x.action === "return" && x.attemptId)) {
         const attRef = db.collection("submissionAttempts").doc(l.attemptId);
@@ -45,6 +46,7 @@ export async function undoRun({ audit, dryRun = false, at = () => {} }) {
       }
       await touchStudentSubs(out.line.studentUID, out.line.sectionId).catch((x) => summary.errors.push({ submissionId, reason: `marker: ${x.message}` }));
     } catch (x) { summary.errors.push({ submissionId, reason: x.message }); }
+    if (handled) at("restored", submissionId); // outside the catch: a throw here stops the run like a crash
   }
   return summary;
 }

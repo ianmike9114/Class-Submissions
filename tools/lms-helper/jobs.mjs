@@ -219,7 +219,8 @@ export async function runJob(ref, { handlers, senders = {}, jobsDir, runId, now 
   if (!claimed) return "skipped";
   const job = { ...claimed, id: ref.id };
   let crashed = null;
-  const mark = (name) => { try { at(name); } catch (e) { crashed = e; throw e; } };
+  // `crash` tells a handler's own catch to let the test's stand-in for a power cut through.
+  const mark = (name) => { try { at(name); } catch (e) { crashed = e; e.crash = true; throw e; } };
   mark("claimed");
   const handler = (sending ? senders : handlers)[job.type];
   if (!handler) { await finishNeeds(ref, runId, "notSupported"); return "needs"; }
@@ -252,6 +253,7 @@ export async function runJob(ref, { handlers, senders = {}, jobsDir, runId, now 
   else if (result.undone) await finishUndo(ref, runId, result.undone, db.collection("agentJobs").doc(result.target));
   else await finishReady(ref, runId, result.preview, job.type, result.review);
   mark(sending ? "afterDone" : "afterReady");
+  if (!result.needs) result.cleanup?.(); // only once the job is saved as finished
   remove(dir);
   return state;
 }
