@@ -11,7 +11,7 @@ import { runCode } from "./runner.js?v=1";
 import { codeBlockHtml, highlightWithin } from "./highlight.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
-import { weekGroups } from "./topic-order.js?v=1";
+import { weekGroups, byFirstPost } from "./topic-order.js?v=1";
 import { seededShuffle, quizDeadlineMs, servedQuestions, QUIZ_BREACH_LIMIT, isSplitWindow, hasSecondScreen } from "./quiz.js?v=9";
 import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
@@ -1254,7 +1254,7 @@ function renderOutline(assignmentsBySubject, subDocsByAssignment, topicOrderBySu
     if (!autoSubjects.has(subjectName)) {
       for (const lesson of orderedLessons) html += lessonHtml(lesson);
     } else {
-      const groups = weekGroups([...byLesson.keys()], managed);
+      const groups = weekGroups(byFirstPost(byLesson, (d) => d.data().createdAt), managed);
       const weeks = groups.filter((g) => g.week !== null);
       const busy = new Set(weeks.filter((g) => g.topics.some((t) =>
         byLesson.get(t.name).some((d) => needsAttention(d, subDocsByAssignment, doneMaterialIds)))));
@@ -1471,7 +1471,11 @@ function openAssignment(assignmentId) {
     // Expand the item's subject + lesson dropdowns so the active row is visible.
     for (let p = item.parentElement; p && p !== body; p = p.parentElement) {
       if (p.tagName === "DETAILS") p.open = true;
-      if (p.classList.contains("outline-week")) weekOpen.set(weekKey(p), true);
+      if (p.classList.contains("outline-week")) {
+        weekOpen.set(weekKey(p), true);
+        // Opened during a search: clearing the search must not close it again.
+        if (p.dataset.wasOpen !== undefined) p.dataset.wasOpen = "1";
+      }
     }
   }
   // On a phone the outline sits above the detail panel (a real collapsible

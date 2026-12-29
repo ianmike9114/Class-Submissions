@@ -40,6 +40,15 @@ export function sortTopics(names, managed = []) {
     .map((t) => t.name);
 }
 
+// The order both pages feed the sort, so names that tie (or are not in the
+// managed list) match: oldest first post, then name. `dateOf` reads one post's
+// createdAt (number, Firestore Timestamp or missing).
+export function byFirstPost(postsByName, dateOf) {
+  const first = new Map([...postsByName].map(([name, posts]) =>
+    [name, Math.min(...posts.map((p) => { const t = dateOf(p); return Number(t?.toMillis ? t.toMillis() : t) || 0; }))]));
+  return [...first.keys()].sort((a, b) => first.get(a) - first.get(b) || a.localeCompare(b));
+}
+
 export function weekGroups(names, managed = []) {
   const groups = [];
   for (const name of sortTopics(names, managed)) {

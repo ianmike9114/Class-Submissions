@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { parseTopic, sortTopics, weekGroups, applyTopicOp } from "../../js/topic-order.js";
+import { parseTopic, sortTopics, weekGroups, applyTopicOp, byFirstPost } from "../../js/topic-order.js";
 
 describe("parseTopic", () => {
   it.each([
@@ -102,5 +102,18 @@ describe("applyTopicOp", () => {
     expect(run({ type: "nope", name: "A" })).not.toBe(topics);
     expect(applyTopicOp(undefined, { type: "add", name: "A" })).toEqual(["A"]);
     expect(topics).toEqual(["A", "B", "C"]);
+  });
+});
+
+describe("byFirstPost", () => {
+  const map = (o) => new Map(Object.entries(o));
+  it("orders lesson names by their oldest post, then by name, whatever the input order", () => {
+    const posts = map({ C: [5], B: [9, 1], A: [5] });
+    expect(byFirstPost(posts, (n) => n)).toEqual(["B", "A", "C"]);
+    expect(byFirstPost(new Map([...posts].reverse()), (n) => n)).toEqual(["B", "A", "C"]);
+  });
+  it("accepts Firestore timestamps and posts with no date", () => {
+    const posts = map({ Late: [{ toMillis: () => 20 }], Undated: [undefined], Early: [10] });
+    expect(byFirstPost(posts, (n) => n)).toEqual(["Undated", "Early", "Late"]);
   });
 });

@@ -19,7 +19,7 @@ import { toEmbedUrl, toPrintUrl, openInChromeButton, wireOpenInChromeButtons, ex
 import { loadWorkbook, readExamScores, pickBestSheet } from "./class-record.js?v=2";
 import { runCode } from "./runner.js?v=1";
 import { loadBank, weeksOf, toAssignmentFields } from "./activity-bank.js?v=1";
-import { sortTopics, applyTopicOp } from "./topic-order.js?v=1";
+import { sortTopics, applyTopicOp, byFirstPost } from "./topic-order.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
 import { setScreenshotBlock } from "./app-bridge.js?v=4";
@@ -2582,8 +2582,10 @@ async function openSection(sectionId) {
   // Managed, ordered topics for this section (groups the student outline).
   state.topics = Array.isArray(section.topics) ? section.topics.slice() : [];
   state.autoOrder = section.autoOrder === true;
-  // Only the primary owner, looking at their own classes, may switch it.
-  el("auto-order-row").classList.toggle("hidden", !(currentUser.email === ADMIN_EMAIL && state.viewAsEmail === ADMIN_EMAIL));
+  // Only the primary owner, on their own class, may switch it. The owner check
+  // is needed too: a reload reopens a viewed teacher's class as "My Classes".
+  el("auto-order-row").classList.toggle("hidden", !(currentUser.email === ADMIN_EMAIL
+    && state.viewAsEmail === ADMIN_EMAIL && (section.ownerEmail || ADMIN_EMAIL) === ADMIN_EMAIL));
   renderTopicsPanel();
   refreshLessonSelects();
 
@@ -2633,8 +2635,9 @@ function isImageDataUrl(u) { return /^data:image\//i.test(String(u || "")); }
 // and (so an edit never loses a legacy value) the current value if unlisted.
 function topicOptionsHtml(current) {
   const cur = current || "";
-  const names = state.topics.slice();
+  let names = state.topics.slice();
   if (cur && !names.includes(cur)) names.push(cur);
+  if (state.autoOrder) names = sortTopics(names, state.topics);
   return `<option value="">— No topic (General) —</option>` +
     names.map((t) => `<option value="${escAttr(t)}"${t === cur ? " selected" : ""}>${escAttr(t)}</option>`).join("");
 }
@@ -2714,6 +2717,7 @@ el("auto-order").addEventListener("change", async (e) => {
   if (state.sectionId !== sectionId) return;
   state.autoOrder = autoOrder;
   renderTopicsPanel();
+  refreshLessonSelects();
   loadAssignments();
 });
 
@@ -3298,7 +3302,9 @@ async function loadAssignments() {
   // lesson's first-seen position already ranks it by its newest item. A
   // section with automatic order lists them by week and day instead.
   const newestLesson = byLesson.keys().next().value;
-  const orderedLessons = state.autoOrder ? sortTopics([...byLesson.keys()], state.topics) : [...byLesson.keys()];
+  const orderedLessons = state.autoOrder
+    ? sortTopics(byFirstPost(byLesson, (d) => d.data().createdAt), state.topics)
+    : [...byLesson.keys()];
 
   // Only the newest lesson starts open; the teacher's own open/close choices
   // are remembered per section in localStorage (per-browser convenience only -

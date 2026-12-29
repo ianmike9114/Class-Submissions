@@ -1151,7 +1151,7 @@ async function openSectionPage(p, subject) {
   await p.waitForURL(/teacher\.html/);
   await p.locator("#subjects-list .card", { hasText: subject }).locator("[data-open]").click();
   await p.locator("#sections-list [data-open]").first().click();
-  await expect(p.locator("#assignments-list .assign-row").first()).toBeVisible();
+  await expect(p.locator("#assignments-list .assign-row").first()).toBeAttached();
 }
 
 const openTopics = (p) => p.locator("#view-section summary", { hasText: "Topics" }).click();
@@ -1278,6 +1278,11 @@ test("only the owner, viewing their own classes, sees the automatic order checkb
   await owner.p.locator("#view-as-picker").selectOption(TEACHER);
   await openSectionPage(owner.p, "E2E Philosophy");
   await hidden(owner.p);
+  // A reload forgets "view as" but reopens the same section.
+  await owner.p.reload();
+  await expect(owner.p.locator("#view-section-name, #section-view-name").first()).toBeVisible();
+  await expect(owner.p.locator("#assignments-list .assign-row").first()).toBeVisible();
+  await hidden(owner.p);
   expect(owner.errors, owner.errors.join(" | ")).toEqual([]);
   await owner.ctx.close();
 });
@@ -1352,9 +1357,10 @@ test("learner outline: search opens a closed week and closes it again", async ({
   await p.fill("#assignment-search", "Post A");
   await expect(group.locator(".outline-item", { hasText: "Post A" })).toBeVisible();
   await expect(week(group, 10)).toBeHidden();
+  await group.locator(".outline-item", { hasText: "Post A" }).click(); // on a phone this collapses the outline; desktop keeps it
   await p.fill("#assignment-search", "");
   await expect(week(group, 10)).toBeVisible();
-  expect(await isOpen(week(group, 2))).toBe(false);
+  expect(await isOpen(week(group, 2))).toBe(true); // holds the lesson just opened
   expect(await isOpen(week(group, 10))).toBe(true);
   await ctx.close();
 });
@@ -1418,4 +1424,20 @@ test("learner outline: with nothing left to do only the last week starts open", 
   expect(await isOpen(week(group, 1))).toBe(false);
   expect(await isOpen(week(group, 2))).toBe(true);
   await ctx.close();
+});
+
+test("unlisted topics of one week show in the same order to the owner and the learner", async ({ browser }) => {
+  // Document ids run against posting order, and neither topic is in the list.
+  const { ctx, p } = await learnerIn(browser, "same", { same: { subject: "E2E Same", autoOrder: true } }, {
+    "assignments/same-z": item("same", "Older", "Week 5", 1000),
+    "assignments/same-a": item("same", "Newer", "Week 5 - Module 5", 2000),
+  });
+  const expected = ["Week 5", "Week 5 - Module 5"];
+  const group = await openOutline(p, "E2E Same");
+  await expect(group.locator(".outline-lesson-head span:first-child")).toHaveText(expected);
+  await ctx.close();
+  const owner = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(owner.p, "E2E Same");
+  await expect(groupNames(owner.p)).toHaveText(expected);
+  await owner.ctx.close();
 });

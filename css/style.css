@@ -1172,13 +1172,13 @@ details.outline-subject > :not(summary) { margin: 0 0.5rem; }
 details.outline-subject[open] { padding-bottom: 0.4rem; }
 
 /* Week level (automatic order only): holds that week's days. */
-details.outline-week { margin: 0.35rem 0.5rem; }
+details.outline-subject > details.outline-week { margin: 0.35rem 0.5rem; }
 details.outline-week > summary.outline-week-head {
   cursor: pointer;
   display: flex;
   align-items: center;
   gap: 0.4rem;
-  min-height: 2.25rem;
+  min-height: 2.75rem;
   margin: 0;
   padding: 0.3rem 0.25rem;
   list-style: none;
