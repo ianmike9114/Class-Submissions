@@ -133,11 +133,11 @@
        in document order right before DOMContentLoaded. -->
   <script src="https://accounts.google.com/gsi/client" defer></script>
   <script type="module">
-    import { initErrorReport } from "./js/error-report.js?v=2";
+    import { initErrorReport } from "./js/error-report.js?v=4";
     initErrorReport({ page: "index" });
   </script>
   <script type="module">
-    import { initGoogleSignIn, isTeacherEmail, resolveRole, sendEmailSignInLink, isEmailSignInLink, completeEmailLinkSignIn, getRememberedEmail, rememberDevice, forgetDevice, isRememberOptedOut, setRememberOptOut, recordAuthHop, clearAuthHops, signInWithGoogleIdToken } from "./js/auth.js?v=11";
+    import { initGoogleSignIn, isTeacherEmail, resolveRole, sendEmailSignInLink, isEmailSignInLink, completeEmailLinkSignIn, getRememberedEmail, rememberDevice, forgetDevice, isRememberOptedOut, setRememberOptOut, recordAuthHop, clearAuthHops, signInWithGoogleIdToken } from "./js/auth.js?v=12";
     import { isLmsApp, nativeGoogleIdToken, setScreenshotBlock } from "./js/app-bridge.js?v=4";
     // The student page turns the app's screenshot block on and FLAG_SECURE
     // outlives page loads, so switch it off on the sign-in page.

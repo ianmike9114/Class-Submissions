@@ -1,6 +1,6 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig, singleFlight, isHttpUrl } from "./shared.js?v=5";
-import { guardPage, signOutUser } from "./auth.js?v=11";
+import { guardPage, signOutUser } from "./auth.js?v=12";
 import {
   collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, orderBy, limit, serverTimestamp, increment,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -2070,7 +2070,7 @@ async function openSubject(subjectId) {
   state.subjectOwnerName = subject.ownerName || "—";
   el("subject-view-name").textContent = `${subject.name} (${subject.gradeLevel || "—"} — SY ${subject.schoolYear || "—"} · Term ${subject.term || "—"})`;
   show("view-subject");
-  loadSections();
+  return { done: loadSections() };
 }
 
 async function loadSections() {
@@ -2105,7 +2105,7 @@ async function loadSections() {
     retry.textContent = "Try again";
     retry.addEventListener("click", () => loadSections());
     list.appendChild(retry);
-    return;
+    return err; // restoreNavState() reports it
   }
   // Join codes are on the private records; without them the list still shows.
   const privates = await withTimeout(sectionPrivates(), 15000).catch((err) => {
@@ -2595,7 +2595,7 @@ async function openSection(sectionId) {
   if (rosterPreviewNames.length > 0) renderRosterPreview();
 
   show("view-section");
-  loadAssignments();
+  const done = loadAssignments();
 
   // Fired off without blocking the section from opening - invites/master-list
   // reads are extra round-trips on top of the section doc itself, and
@@ -2612,6 +2612,7 @@ async function openSection(sectionId) {
       if (state.sectionId !== sectionId) return;
       el("add-student-panel").innerHTML = `<p class="muted">Couldn't load: ${err.message}</p>`;
     });
+  return { done };
 }
 
 // ---------- managed, reorderable topics (per section) ----------
@@ -4056,7 +4057,7 @@ async function openAssignment(assignmentId) {
   } else {
     el("submission-filter").classList.remove("hidden");
     el("submission-filter-label").classList.remove("hidden");
-    loadSubmissions();
+    return { done: loadSubmissions() };
   }
 }
 
@@ -5705,6 +5706,7 @@ async function openQuizzes() {
   } catch (err) {
     console.error("quizzes tab failed:", err);
     host.innerHTML = '<p class="muted">Couldn\'t load your quizzes right now - try Refresh.</p>';
+    return { done: err };
   }
 }
 
@@ -5723,7 +5725,7 @@ el("quiz-new-go").addEventListener("click", async () => {
 
 async function openMasterLists() {
   show("view-master-lists");
-  loadMasterLists();
+  return { done: loadMasterLists() };
 }
 el("toggle-master-lists").addEventListener("click", openMasterLists);
 el("back-from-master-lists").addEventListener("click", () => { show("view-subjects"); loadSubjects(); });
@@ -5982,7 +5984,7 @@ function renderMasterListSuspects(listId, groups, removedCount) {
 // ---------- records (gradebook grid, one section at a time) ----------
 async function openRecords() {
   show("view-records");
-  loadRecords();
+  return { done: loadRecords() };
 }
 el("view-records-btn").addEventListener("click", openRecords);
 
@@ -6187,49 +6189,73 @@ function show(viewId) {
   } catch {}
 }
 
+// A saved subject/section that was deleted or is no longer ours is normal; these are not.
+const isDbFailure = (err) => ["resource-exhausted", "unavailable", "deadline-exceeded"].includes(err?.code)
+  || /timed out/i.test(err?.message || "");
+
+// Replays the saved view. Throws when it could not load, so the first load and
+// Refresh both report it through showConnectionError.
 async function restoreNavState() {
   let saved;
   try { saved = JSON.parse(sessionStorage.getItem("teacherNavState") || "null"); } catch { saved = null; }
+  // Loads that run on after their view opens, or that show their own message.
+  const loads = [];
+  const track = (opened) => {
+    if (opened?.done) loads.push(Promise.resolve(opened.done).catch((err) => err));
+  };
+  try {
+    await replayView(saved, track);
+  } catch (err) {
+    if (isDbFailure(err)) throw err;
+    show("view-subjects");
+    await loadSubjects();
+    return;
+  }
+  const failed = (await Promise.all(loads)).find((result) => result instanceof Error);
+  if (failed) throw failed;
+}
+
+async function replayView(saved, track) {
   if (saved && saved.view === "view-master-lists") {
-    await openMasterLists();
+    track(await openMasterLists());
     return;
   }
   if (saved && saved.view === "view-quizzes") {
-    await openQuizzes();
+    track(await openQuizzes());
     return;
   }
   if (!saved || saved.view === "view-subjects" || !saved.subjectId) {
     show("view-subjects");
-    await loadSubjects(); // awaited so a real failure reaches guardPage's catch (showConnectionError) instead of silently leaving an empty list
+    await loadSubjects();
     return;
   }
-  try {
-    await openSubject(saved.subjectId);
-    if (saved.view === "view-subject") return;
+  track(await openSubject(saved.subjectId));
+  if (saved.view === "view-subject") return;
 
-    if (saved.view === "view-enrolled" && saved.enrolledBackView === "view-subject") {
-      await openEnrolled();
-      return;
-    }
-
-    if (!saved.sectionId) return; // already showing view-subject from openSubject above
-    await openSection(saved.sectionId);
-    if (saved.view === "view-section") return;
-    if (saved.view === "view-records") { await openRecords(); return; }
-    if (saved.view === "view-enrolled") { await openEnrolled(saved.sectionId); return; }
-    if (saved.view === "view-assignment" && saved.assignmentId) { await openAssignment(saved.assignmentId); return; }
-  } catch {
-    show("view-subjects");
-    loadSubjects();
+  if (saved.view === "view-enrolled" && saved.enrolledBackView === "view-subject") {
+    await openEnrolled();
+    return;
   }
+
+  if (!saved.sectionId) return; // already showing view-subject from openSubject above
+  track(await openSection(saved.sectionId));
+  if (saved.view === "view-section") return;
+  if (saved.view === "view-records") { track(await openRecords()); return; }
+  if (saved.view === "view-enrolled") { await openEnrolled(saved.sectionId); return; }
+  if (saved.view === "view-assignment" && saved.assignmentId) track(await openAssignment(saved.assignmentId));
 }
-el("go-home").addEventListener("click", () => { show("view-subjects"); loadSubjects(); });
+el("go-home").addEventListener("click", () => {
+  show("view-subjects");
+  // Before sign-in resolves there is nothing to query; the first load fills Home.
+  if (currentUser) loadSubjects().catch(showConnectionError);
+});
 
 // In-app refresh: no real-time listeners in this app (see CLAUDE.md), so lists
 // go stale after a student submits/joins. Bust the short read cache and replay
 // whatever view is currently open (restoreNavState reads the saved nav state),
 // so the teacher gets fresh data without a full page reload and stays put.
 el("refresh-data").addEventListener("click", async () => {
+  if (!currentUser) return; // still signing in: the first load is on its way
   const btn = el("refresh-data");
   btn.disabled = true;
   btn.classList.add("spinning");
@@ -6237,8 +6263,9 @@ el("refresh-data").addEventListener("click", async () => {
     invalidateReadCache();
     await refreshNotifications();
     await restoreNavState();
+    document.getElementById("conn-error")?.remove();
   } catch (err) {
-    console.error("Refresh failed:", err);
+    showConnectionError(err);
   } finally {
     btn.disabled = false;
     btn.classList.remove("spinning");
@@ -6618,6 +6645,8 @@ function showConnectionError(err) {
   }
   banner.textContent = friendly + debugSuffix(err);
   console.error("Initial load failed:", err);
+  // js/error-report.js records it in the Error inbox.
+  window.dispatchEvent(new CustomEvent("lms:load-error", { detail: err }));
 }
 
 // Add ?debug=1 to the dashboard URL to read the raw Firestore error (code +

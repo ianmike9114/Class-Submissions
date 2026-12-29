@@ -150,6 +150,7 @@ not here, so they are not loaded into every session.
 | Access, enrollment and deletes | `docs/design-notes/access-enrollment-deletes.md` | multi-teacher isolation, cascade deletes, type-the-name confirm, remove enrollment, leave requests, delete a submission |
 | Terms, layout and notifications | `docs/design-notes/terms-layout-notifications.md` | current-term filter, organized layout, mobile breakpoint, new-joins bell, Email class (Gmail) |
 | Security | `docs/design-notes/security.md` | what the rules enforce, known residuals, Vercel headers + CSP report-only, Firebase console checklist (also for the graduate tracer) |
+| Monitoring | `docs/design-notes/monitoring.md` | uptime check workflow and GitHub alerts, failed-load reports, limits |
 | Agents | `docs/design-notes/agents.md` | Module Publisher + Auto-Grader agents, `tools/lms-agent/` admin scripts, owner lock, auto-publish guardrails, audit/undo, answer-key rule |
 | Code Lab (.NET/Java) | `docs/design-notes/code-lab.md` | code languages, C# run, web preview sandbox, project submissions, activity bank |
 
