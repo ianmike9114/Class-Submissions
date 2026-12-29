@@ -1441,3 +1441,26 @@ test("unlisted topics of one week show in the same order to the owner and the le
   await expect(groupNames(owner.p)).toHaveText(expected);
   await owner.ctx.close();
 });
+
+test("a topic name with no spaces wraps on a 375px phone, on both pages", async ({ browser }) => {
+  const long = "Week_1_" + "inventory_management_system_".repeat(3) + "final";
+  const viewport = { width: 375, height: 740 };
+  const pageWidth = (p) => p.evaluate(() => document.documentElement.scrollWidth);
+  const fits = (locator) => locator.evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth);
+  const { ctx, p, uid } = await learnerIn(browser, "wrap", { wrap: { subject: "E2E Wrap", autoOrder: true } }, {
+    "assignments/wrap-1": item("wrap", "Long One", long, 1000),
+    "assignments/wrap-2": item("wrap", "Short One", "Week 1", 2000),
+  }, { viewport });
+  expect(uid).toBeTruthy();
+  const group = await openOutline(p, "E2E Wrap");
+  const head = group.locator(".outline-lesson-head", { hasText: long });
+  await expect(head).toBeVisible();
+  expect(await fits(head)).toBe(true);
+  expect(await pageWidth(p)).toBeLessThanOrEqual(viewport.width);
+  await ctx.close();
+  const owner = await openAs(browser, OWNER, "Owner Fake", { viewport });
+  await openSectionPage(owner.p, "E2E Wrap");
+  await expect(groupNames(owner.p).filter({ hasText: long })).toBeVisible();
+  expect(await pageWidth(owner.p)).toBeLessThanOrEqual(viewport.width);
+  await owner.ctx.close();
+});

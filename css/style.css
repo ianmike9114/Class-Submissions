@@ -1211,6 +1211,8 @@ details.outline-lesson > summary.outline-lesson-head {
   color: var(--muted-foreground);
   border-bottom: 1px solid var(--gray-border);
 }
+/* A topic name with no spaces must wrap, not push the post count off a phone. */
+.outline-lesson-head > span:first-child { min-width: 0; overflow-wrap: anywhere; }
 
 .outline-item {
   display: flex;
@@ -1257,7 +1259,7 @@ details.outline-lesson > summary.outline-lesson-head {
   border: 1px solid var(--gray-border);
   border-radius: var(--radius-lg);
 }
-.up-next-main { flex: 1 1 auto; min-width: 0; }
+.up-next-main { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .up-next-main strong { display: block; overflow-wrap: anywhere; }
 .up-next-main .muted { font-size: 0.82rem; }
 .up-next-row button { flex: none; padding: 0.4rem 0.9rem; }
@@ -1276,6 +1278,7 @@ details.assign-group > summary.assign-group-head {
   list-style: none;
 }
 details.assign-group > summary.assign-group-head::-webkit-details-marker { display: none; }
+.assign-group-name { min-width: 0; overflow-wrap: anywhere; }
 /* Collapse cue, same ▸ rotate as the student outline's .outline-subject-name. */
 .assign-group-name::before {
   content: "▸";
