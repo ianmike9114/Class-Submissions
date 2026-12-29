@@ -127,3 +127,101 @@ describe("sending", () => {
     expect((await data()).state).toBe("sending");
   });
 });
+
+describe("sending a check", () => {
+  const review = () => db.collection("agentReviews").doc(ID);
+  const preview = () => ({ checkedAt: Date.now(), checkHash: "h" });
+  const check = async (over = {}, rev = 1) => {
+    const p = over.preview || preview();
+    await approved({ type: "checkAll", preview: p, previewHash: jobs.hashOf(p), approvedHash: jobs.hashOf(p), approvedReviewRev: 1, ...over });
+    if (rev) await review().set({ ownerEmail: OWNER, rev, rows: [] });
+  };
+  const publisher = (published = 1) => async (_job, { at, save }) => {
+    await save("publishing");
+    at("marked");
+    return { result: { published } };
+  };
+  const go = (over = {}) => run({ senders: { checkAll: publisher() }, ...over });
+
+  it("finishes done, undoable, without chat fields and without the table", async () => {
+    await check();
+    expect(await go()).toBe("done");
+    const job = await data();
+    expect(job).toMatchObject({ state: "done", undoable: true, result: { published: 1 } });
+    expect(job.chatSent).toBeUndefined();
+    expect((await review().get()).exists).toBe(false);
+  });
+
+  it("has nothing to undo when nothing was published", async () => {
+    await check();
+    await go({ senders: { checkAll: publisher(0) } });
+    expect((await data()).undoable).toBe(false);
+  });
+
+  it.each([
+    ["a table changed after approval", {}, 2],
+    ["a missing table", {}, 0],
+    ["a check over 24 hours old", { preview: { checkedAt: Date.now() - 25 * 3600000, checkHash: "h" } }, 1],
+  ])("sends nothing for %s", async (_name, over, rev) => {
+    await check(over, rev);
+    expect(await go()).toBe("skipped");
+    const job = await data();
+    expect([job.state, job.sendStartedAt, job.step]).toEqual(["needs", undefined, undefined]);
+  });
+
+  it("keeps nothing 'sent' when it stops before the mark, and keeps it after", async () => {
+    await check();
+    await go({ senders: { checkAll: async () => ({ needs: "noCheck" }) } });
+    expect((await data()).sendStartedAt).toBeUndefined();
+    await check();
+    await go({ senders: { checkAll: async (_j, { save }) => { await save("publishing"); return { needs: "marker" }; } } });
+    const job = await data();
+    expect([job.state, job.step]).toEqual(["needs", "publishing"]);
+    expect(job.sendStartedAt).toBeDefined();
+  });
+
+  it("finishes a started publish even when the table is gone and the check is old", async () => {
+    const p = { checkedAt: Date.now() - 30 * 3600000, checkHash: "h" };
+    await check({ preview: p, state: "sending", step: "publishing", sendStartedAt: Timestamp.now(), claim: { until: 1, attempt: 1, runId: "gone" } }, 0);
+    expect(await go({ now: later() })).toBe("done");
+  });
+});
+
+describe("working on a check or an undo", () => {
+  const job = (over) => ref().set({ ownerEmail: OWNER, uid: "u", type: "checkAll", sectionId: "sec1", state: "waiting", params: {}, createdAt: new Date(), updatedAt: new Date(), ...over });
+  const review = () => db.collection("agentReviews").doc(ID);
+
+  it("writes the table with 'ready', not before, and a new check drops the old table", async () => {
+    await review().set({ rev: 9 });
+    await job();
+    const handlers = { checkAll: async (_j, { at }) => {
+      expect((await review().get()).exists).toBe(false);
+      at("counted");
+      return { preview: { checkedAt: 1 }, review: { ownerEmail: OWNER, rev: 1, rows: [] } };
+    } };
+    expect(await run({ handlers })).toBe("ready");
+    expect((await data()).previewHash).toBe(jobs.hashOf({ checkedAt: 1 }));
+    expect((await review().get()).data().rev).toBe(1);
+  });
+
+  it("a late run cannot finish", async () => {
+    await job({ state: "working", claim: { until: 1, attempt: 1, runId: "newer" } });
+    expect(await jobs.finishReady(ref(), "older", {}, "checkAll", { rev: 1 })).toBe(false);
+    expect((await review().get()).exists).toBe(false);
+  });
+
+  it("does not run an undo asked for over 12 hours ago", async () => {
+    await job({ type: "undoPublish", updatedAt: new Date(Date.now() - 13 * 3600000) });
+    expect(await run({ handlers: { undoPublish: async () => ({}) } })).toBe("skipped");
+    expect((await data()).state).toBe("needs");
+  });
+
+  it("an undo ends done and marks its check", async () => {
+    const target = db.collection("agentJobs").doc("B".repeat(20));
+    await target.set({ ownerEmail: OWNER, type: "checkAll", state: "done", undoable: true });
+    await job({ type: "undoPublish" });
+    expect(await run({ handlers: { undoPublish: async () => ({ undone: { restored: 2 }, target: target.id }) } })).toBe("done");
+    expect(await data()).toMatchObject({ state: "done", result: { restored: 2 } });
+    expect((await target.get()).data()).toMatchObject({ undoable: false, result: { undoneBy: ID } });
+  });
+});
