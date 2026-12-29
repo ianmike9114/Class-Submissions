@@ -6,6 +6,7 @@ import { execFile } from "node:child_process";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { recordKeyFile } from "./answer-key.mjs";
 import { parseArgs, isMain } from "./cli.mjs";
 
 const run = promisify(execFile);
@@ -78,6 +79,16 @@ export async function uploadToDrive({ file, kind, dryRun = false, noPdf = false,
   if (!isKey) {
     const { stdout } = await exec("rclone", ["link", `${destDir}/${basename(linkFile)}`]);
     result.link = normalizeDriveLink(String(stdout).trim());
+  } else {
+    // Read-only lookup of the file's id so post-material can refuse to post it.
+    try {
+      const { stdout } = await exec("rclone", ["lsjson", `${destDir}/${basename(file)}`]);
+      const id = JSON.parse(stdout)[0]?.ID;
+      if (!id) throw new Error("no file id returned");
+      recordKeyFile({ id, file: basename(file) });
+    } catch (e) {
+      result.warning = `WARNING: the answer key was uploaded but its Drive id was NOT recorded (${e.message}). post-material cannot detect a link to it: check every link by hand before posting.`;
+    }
   }
   return result;
 }
@@ -89,6 +100,7 @@ if (isMain(import.meta.url)) {
     const r = await uploadToDrive({ ...vars, file, kind, dryRun: !!dry, noPdf: !!noPdf });
     console.log(r.dryRun ? `DRY RUN: would copy to ${r.destDir}` : `Uploaded to ${r.destDir}`);
     if (r.pdf) console.log(r.dryRun ? "Would also upload a PDF copy (the share link points to the PDF)." : "Also uploaded a PDF copy; the share link points to the PDF.");
+    if (r.warning) console.warn(r.warning);
     console.log(r.link ? `Share link: ${r.link}` : r.kind === "answer-key" ? "Answer key stored privately; no link created." : "");
   } catch (e) { console.error(e.message); process.exit(1); }
 }

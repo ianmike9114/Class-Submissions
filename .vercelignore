@@ -19,5 +19,6 @@ firebase.json
 package.json
 package-lock.json
 _config.yml
+# local student photos and private answer keys
 tools/lms-agent/private/
 tools/lms-agent/out/

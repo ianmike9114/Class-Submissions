@@ -1,26 +1,50 @@
 // Runs the agent test suite on the Firestore emulator.
-// On Windows `firebase emulators:exec` often leaves the emulator's java.exe alive on port 8080,
-// which makes the NEXT run fail with "port taken". So: clean before, run, clean after.
-// Only a process whose command line is the Firebase Firestore emulator jar is ever stopped.
+// On Windows `firebase emulators:exec` often leaves the emulator's java.exe alive on port 8080.
+// Only the emulator this run started is stopped; if the port is already taken, nothing is run.
 import { spawnSync, execFileSync } from "node:child_process";
+import { connect } from "node:net";
+import { isMain } from "./cli.mjs";
 
-function stopLeftoverEmulator() {
+const PORT = 8080;
+const PROJECT = "demo-lms-agent";
+
+export function portInUse(port, host = "127.0.0.1") {
+  return new Promise((done) => {
+    const socket = connect({ port, host });
+    socket.once("connect", () => { socket.destroy(); done(true); });
+    socket.once("error", () => done(false));
+  });
+}
+
+export function isOwnEmulator({ cmd, started }, since) {
+  return /cloud-firestore-emulator/.test(cmd) && cmd.includes(`--project_id ${PROJECT}`) && started >= since;
+}
+
+const powershell = (script) => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8" }).trim();
+
+function stopOwnEmulator(since) {
   if (process.platform !== "win32") return;
-  const ps = [
-    "Get-CimInstance Win32_Process -Filter \"Name='java.exe'\"",
-    "Where-Object { $_.CommandLine -match 'cloud-firestore-emulator' }",
-    "ForEach-Object { Stop-Process -Id $_.ProcessId -Force -Confirm:$false; \"stopped leftover Firestore emulator (pid $($_.ProcessId))\" }",
-  ].join(" | ");
   try {
-    const out = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", ps], { encoding: "utf8" }).trim();
-    if (out) console.log(out);
+    const list = powershell("Get-CimInstance Win32_Process -Filter \"Name='java.exe'\" | ForEach-Object { \"$($_.ProcessId)`t$(([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds())`t$($_.CommandLine)\" }");
+    for (const line of list.split(/\r?\n/)) {
+      const [pid, started, cmd = ""] = line.split("\t");
+      if (!isOwnEmulator({ cmd, started: Number(started) }, since)) continue;
+      process.kill(Number(pid));
+      console.log(`stopped this run's Firestore emulator (pid ${pid})`);
+    }
   } catch { /* best effort */ }
 }
 
-stopLeftoverEmulator();
-const r = spawnSync(
-  'firebase emulators:exec --only firestore --project demo-lms-agent "vitest run --config vitest.agent.config.js"',
-  { stdio: "inherit", shell: true },
-);
-stopLeftoverEmulator();
-process.exit(r.status ?? 1);
+if (isMain(import.meta.url)) {
+  if (await portInUse(PORT)) {
+    console.error(`Port ${PORT} is already in use, so the agent tests did not run. Close whatever is using it (netstat -ano | findstr :${PORT}) and try again.`);
+    process.exit(1);
+  }
+  const since = Date.now();
+  const r = spawnSync(
+    `firebase emulators:exec --only firestore --project ${PROJECT} "vitest run --config vitest.agent.config.js"`,
+    { stdio: "inherit", shell: true },
+  );
+  stopOwnEmulator(since);
+  process.exit(r.status ?? 1);
+}
