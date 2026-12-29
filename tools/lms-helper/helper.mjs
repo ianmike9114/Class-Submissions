@@ -12,7 +12,7 @@ const BEAT_MS = 5 * 60000;
 
 const log = (...parts) => console.log(new Date().toISOString(), ...parts);
 
-export async function startHelper({ jobsDir, handlers, say = log, retryMs = 60000, pollMs = 60000 }) {
+export async function startHelper({ jobsDir, handlers, senders = {}, say = log, retryMs = 60000, pollMs = 60000 }) {
   // Imported here, so a missing setting is reported by the check, not thrown.
   const { db, FieldValue, OWNER_EMAIL } = await import("../lms-agent/admin.mjs");
   const jobs = await import("./jobs.mjs");
@@ -30,11 +30,11 @@ export async function startHelper({ jobsDir, handlers, say = log, retryMs = 6000
     try {
       const now = Date.now();
       const next = held
-        .filter((d) => d.data().state === "waiting" || !(d.data().claim?.until >= now))
+        .filter((d) => ["waiting", "approved"].includes(d.data().state) || !(d.data().claim?.until >= now))
         .sort((a, b) => (a.data().createdAt?.toMillis?.() || 0) - (b.data().createdAt?.toMillis?.() || 0));
       for (const d of next) {
         if (stopped) break;
-        const state = await jobs.runJob(d.ref, { handlers, jobsDir, runId: randomUUID() });
+        const state = await jobs.runJob(d.ref, { handlers, senders, jobsDir, runId: randomUUID() });
         if (state !== "skipped") say(d.id, d.data().type, state);
       }
     } catch (e) {
@@ -46,7 +46,7 @@ export async function startHelper({ jobsDir, handlers, say = log, retryMs = 6000
 
   function listen() {
     unsubscribe = db.collection("agentJobs")
-      .where("ownerEmail", "==", OWNER_EMAIL).where("state", "in", ["waiting", "working"])
+      .where("ownerEmail", "==", OWNER_EMAIL).where("state", "in", ["waiting", "working", "approved", "sending"])
       .onSnapshot((snap) => { held = snap.docs; work(); }, (e) => {
         say("listener stopped", e.code || e.name);
         retry = setTimeout(listen, retryMs);
