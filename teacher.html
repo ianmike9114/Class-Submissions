@@ -367,7 +367,10 @@
       <details class="card">
         <summary><strong>Topics (order the course outline)</strong></summary>
         <div style="margin-top:0.75rem;">
-          <p class="muted">Topics group your posts in the student's course outline, in the order below. Use the arrows to reorder.</p>
+          <label id="auto-order-row" class="hidden" style="display:flex; align-items:center; gap:0.4rem; font-weight:normal;">
+            <input type="checkbox" id="auto-order" style="width:auto;" /> Sort by week and day automatically
+          </label>
+          <p class="muted" id="topics-hint">Topics group your posts in the student's course outline, in the order below. Use the arrows to reorder.</p>
           <div id="topics-panel"></div>
           <form id="add-topic-form" style="display:flex; gap:0.5rem; margin-top:0.5rem;">
             <input id="new-topic-name" aria-label="New topic name" placeholder="New topic, e.g. Lesson 1" style="flex:1; margin-bottom:0;" />

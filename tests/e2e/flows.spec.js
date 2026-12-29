@@ -6,7 +6,9 @@
 
 import { test, expect } from "@playwright/test";
 import { doc, setDoc, updateDoc, getDoc, collection, getDocs } from "firebase/firestore";
-import { testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin } from "./helpers.js";
+import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
+import { readFileSync } from "node:fs";
+import { PROJECT, testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin, useTestAdmins, seedDocs, readDoc } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
 const TEACHER2 = "teacher.two@test.com";
@@ -1122,4 +1124,160 @@ test("old random-id enrollment and a slow phone clock: submit, quiz, and graded 
     return link;
   }).toContain("oldDocFixed");
   expect(errors, errors.join(" | ")).toEqual([]);
+});
+
+// ---------- automatic Week > Day order (sections/{id}.autoOrder) ----------
+const OWNER = "owner.fake@test.com"; // stands in for ADMIN_EMAIL on the emulator
+const SECTION = "sections/order-sec";
+const post = (title, lesson, createdAt, extra = {}) => ({
+  sectionId: "order-sec", ownerEmail: OWNER, title, lesson, createdAt, type: "material", ...extra,
+});
+
+async function openAs(browser, email, name, options = {}) {
+  await allowSuperAdminInRules(OWNER, SUPER);
+  const ctx = await browser.newContext({ serviceWorkers: "block", ...options });
+  const p = await ctx.newPage();
+  await blockProduction(p);
+  await useTestAdmins(p, OWNER, SUPER);
+  const errors = trackPageErrors(p);
+  const messages = [];
+  const answers = []; // queued replies for prompt()
+  p.on("dialog", (d) => { messages.push(d.message()); d.accept(d.type() === "prompt" ? answers.shift() : undefined); });
+  await signIn(p, email, name);
+  return { ctx, p, errors, messages, answers };
+}
+
+async function openSectionPage(p, subject) {
+  await p.waitForURL(/teacher\.html/);
+  await p.locator("#subjects-list .card", { hasText: subject }).locator("[data-open]").click();
+  await p.locator("#sections-list [data-open]").first().click();
+  await expect(p.locator("#assignments-list .assign-row").first()).toBeVisible();
+}
+
+const openTopics = (p) => p.locator("#view-section summary", { hasText: "Topics" }).click();
+const groupNames = (p) => p.locator("#assignments-list .assign-group-name");
+const topicNames = (p) => p.locator("#topics-panel .topic-name");
+
+test("automatic order: the teacher page sorts topics and posts, and unticking restores it", async ({ browser }) => {
+  await seedDocs({
+    "subjects/order-sub": { name: "E2E Order", gradeLevel: "Grade 10", schoolYear: "2026-2027", term: "Term 2", archived: false, ownerEmail: OWNER, ownerName: "Owner Fake" },
+    [SECTION]: { subjectId: "order-sub", sectionName: "Order Section", ownerEmail: OWNER, topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3"] },
+    "assignments/order-a": post("Post A", "Week 2 Day 1", 1000),
+    "assignments/order-b": post("Post B", "Week 10", 2000),
+    "assignments/order-c": post("Post C", "Week 1 Day 3", 3000),
+  });
+  const { ctx, p, errors } = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(p, "E2E Order");
+  const newestFirst = ["Week 1 Day 3", "Week 10", "Week 2 Day 1"];
+  const byWeek = ["Week 1 Day 3", "Week 2 Day 1", "Week 10"];
+  await expect(groupNames(p)).toHaveText(newestFirst);
+  await openTopics(p);
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 10", "Week 1 Day 3"]);
+  await expect(p.locator("#topics-panel [data-topic-up]")).toHaveCount(3);
+
+  await p.locator("#auto-order").check();
+  await expect(groupNames(p)).toHaveText(byWeek);
+  await expect(topicNames(p)).toHaveText(byWeek);
+  await expect(p.locator("#topics-panel [data-topic-up], #topics-panel [data-topic-down]")).toHaveCount(0);
+  await expect(p.locator("#topics-panel [data-topic-rename]")).toHaveCount(3);
+  await expect(p.locator("#topics-hint")).toContainText("by week, then day");
+  await expect.poll(async () => (await readDoc(SECTION)).autoOrder).toBe(true);
+  expect((await readDoc(SECTION)).topics).toEqual(["Week 2 Day 1", "Week 10", "Week 1 Day 3"]);
+  await expect(p.locator("#assignments-list .assign-row")).toHaveCount(3);
+
+  // The group with the newest post opens, wherever it sorts.
+  await seedDocs({ "assignments/order-d": post("Post D", "Week 2 Day 1", 4000) });
+  await p.reload(); // the page restores the open section by itself
+  await expect(groupNames(p)).toHaveText(byWeek);
+  await expect(p.locator("#assignments-list details.assign-group[open] .assign-group-name")).toHaveText(["Week 2 Day 1"]);
+
+  await openTopics(p);
+  await expect(p.locator("#auto-order")).toBeChecked();
+  await p.locator("#auto-order").uncheck();
+  await expect(groupNames(p)).toHaveText(["Week 2 Day 1", "Week 1 Day 3", "Week 10"]); // newest first again
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 10", "Week 1 Day 3"]);
+  await expect(p.locator("#assignments-list .assign-row")).toHaveCount(4);
+  await expect.poll(async () => (await readDoc(SECTION)).autoOrder).toBe(false);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("topic edits keep what another writer added after the page opened", async ({ browser }) => {
+  await seedDocs({ [SECTION]: { autoOrder: false, topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3"] } });
+  const { ctx, p, errors, answers } = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(p, "E2E Order");
+  await openTopics(p);
+  await expect(topicNames(p)).toHaveCount(3);
+
+  await seedDocs({ [SECTION]: { topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic"] } });
+  await p.fill("#new-topic-name", "Week 11");
+  await p.locator("#add-topic-form button[type=submit]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic", "Week 11"]);
+  expect((await readDoc(SECTION)).topics).toEqual(["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic", "Week 11"]);
+
+  await seedDocs({ [SECTION]: { topics: ["Week 2 Day 1", "Week 10", "Week 1 Day 3", "Agent Topic", "Week 11", "Late Topic"] } });
+  answers.push("Week 12");
+  await p.locator(".topic-row", { hasText: "Week 10" }).locator("[data-topic-rename]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Agent Topic", "Week 11", "Late Topic"]);
+  await expect.poll(async () => (await readDoc("assignments/order-b")).lesson).toBe("Week 12");
+
+  await p.locator(".topic-row", { hasText: "Week 11" }).locator("[data-topic-del]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Agent Topic", "Late Topic"]);
+  await p.locator(".topic-row", { hasText: "Late Topic" }).locator("[data-topic-up]").click();
+  await expect(topicNames(p)).toHaveText(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Late Topic", "Agent Topic"]);
+  expect((await readDoc(SECTION)).topics).toEqual(["Week 2 Day 1", "Week 12", "Week 1 Day 3", "Late Topic", "Agent Topic"]);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("a refused topic save says so and shows the stored list", async ({ browser }) => {
+  const { ctx, p, errors, messages } = await openAs(browser, OWNER, "Owner Fake");
+  await openSectionPage(p, "E2E Order");
+  await openTopics(p);
+  const stored = (await readDoc(SECTION)).topics;
+  await expect(topicNames(p)).toHaveText(stored);
+  await initializeTestEnvironment({ projectId: PROJECT, firestore: { host: "127.0.0.1", port: 8080, rules: readFileSync("firestore.rules", "utf8").replace("allow update: if canActAsOwner(resource.data)\n                    && keepsOrDrops", "allow update: if false\n                    && keepsOrDrops") } });
+  await p.fill("#new-topic-name", "Refused Topic");
+  await p.locator("#add-topic-form button[type=submit]").click();
+  await expect.poll(() => messages.join(" | ")).toContain("Couldn't save the topic");
+  await expect(topicNames(p)).toHaveText(stored);
+  await expect(p.locator("#new-topic-name")).toHaveValue("Refused Topic");
+  await p.locator("#auto-order").click();
+  await expect.poll(() => messages.join(" | ")).toContain("Couldn't change the order setting");
+  await expect(p.locator("#auto-order")).not.toBeChecked();
+  await allowSuperAdminInRules(OWNER, SUPER);
+  expect((await readDoc(SECTION)).topics).toEqual(stored);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("only the owner, viewing their own classes, sees the automatic order checkbox", async ({ browser }) => {
+  await seedDocs({
+    "subjects/super-sub": { name: "E2E Super", gradeLevel: "Grade 11", schoolYear: "2026-2027", term: "Term 2", archived: false, ownerEmail: SUPER, ownerName: "Admin Fake" },
+    "sections/super-sec": { subjectId: "super-sub", sectionName: "Super Section", ownerEmail: SUPER },
+    "assignments/super-a": { sectionId: "super-sec", ownerEmail: SUPER, title: "Super Post", lesson: "Week 1", createdAt: 1000, type: "material" },
+  });
+  const hidden = async (p) => {
+    await openTopics(p);
+    await expect(p.locator("#topics-panel")).toBeVisible();
+    await expect(p.locator("#auto-order-row")).toBeHidden();
+  };
+
+  const teacher = await openAs(browser, TEACHER, "Teacher One");
+  await openSectionPage(teacher.p, "E2E Philosophy");
+  await hidden(teacher.p);
+  await teacher.ctx.close();
+
+  const second = await openAs(browser, SUPER, "Admin Fake");
+  await openSectionPage(second.p, "E2E Super");
+  await hidden(second.p);
+  await second.ctx.close();
+
+  const owner = await openAs(browser, OWNER, "Owner Fake");
+  await owner.p.waitForURL(/teacher\.html/);
+  await owner.p.locator("#view-as-picker").selectOption(TEACHER);
+  await openSectionPage(owner.p, "E2E Philosophy");
+  await hidden(owner.p);
+  expect(owner.errors, owner.errors.join(" | ")).toEqual([]);
+  await owner.ctx.close();
 });

@@ -3,7 +3,7 @@
 // demo-lms-e2e); production hosts are aborted as a second safety net.
 
 import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { doc, setDoc } from "firebase/firestore";
+import { doc, setDoc, getDoc } from "firebase/firestore";
 import { readFileSync } from "node:fs";
 
 export const PROJECT = "demo-lms-e2e";
@@ -64,9 +64,9 @@ export async function signIn(page, email, name, path = "/index.html") {
 
 // A made-up super admin, so no real account is used in tests: added to the
 // emulator's copy of the rules and to the config served to one test page.
-export async function allowSuperAdminInRules(email) {
+export async function allowSuperAdminInRules(...emails) {
   const rules = readFileSync("firestore.rules", "utf8")
-    .replace("request.auth.token.email in [", `request.auth.token.email in ['${email}', `);
+    .replace("request.auth.token.email in [", `request.auth.token.email in [${emails.map((e) => `'${e}', `).join("")}`);
   await initializeTestEnvironment({ projectId: PROJECT, firestore: { host: "127.0.0.1", port: 8080, rules } });
 }
 
@@ -76,4 +76,31 @@ export async function addSuperAdmin(page, email) {
     const body = (await res.text()).replace("export const SUPER_ADMINS = [", `export const SUPER_ADMINS = ["${email}",`);
     await route.fulfill({ response: res, body });
   });
+}
+
+// Serves one test page a config whose ADMIN_EMAIL (the primary owner) and
+// extra super admins are made-up accounts.
+export async function useTestAdmins(page, owner, ...supers) {
+  await page.route("**/js/firebase-config.js*", async (route) => {
+    const res = await route.fetch();
+    const body = (await res.text())
+      .replace(/export const ADMIN_EMAIL = "[^"]*";/, `export const ADMIN_EMAIL = "${owner}";`)
+      .replace("export const SUPER_ADMINS = [", `export const SUPER_ADMINS = [${supers.map((e) => `"${e}", `).join("")}`);
+    await route.fulfill({ response: res, body });
+  });
+}
+
+// Writes documents straight into the emulator, rules bypassed: {"col/id": data}.
+export async function seedDocs(docs) {
+  const env = await testEnvironment();
+  await env.withSecurityRulesDisabled(async (ctx) => {
+    for (const [path, data] of Object.entries(docs)) await setDoc(doc(ctx.firestore(), path), data, { merge: true });
+  });
+}
+
+export async function readDoc(path) {
+  const env = await testEnvironment();
+  let data;
+  await env.withSecurityRulesDisabled(async (ctx) => { data = (await getDoc(doc(ctx.firestore(), path))).data(); });
+  return data;
 }
