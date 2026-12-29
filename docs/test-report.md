@@ -1,5 +1,28 @@
 # Test report: DepEd Student LMS
-## Latest: 2026-12-29 · quick (Lesson Planner Part 1, ticket T6), emulator and localhost only
+## Latest: 2026-12-30 · Lesson Planner run 2a (day cards), emulator and localhost only
+
+| Check | Result |
+|---|---|
+| Unit tests (`npm test`) | 494 passed |
+| Rules (`npm run test:rules`) | 166 passed; the 15 planner tests were seen failing before the rules |
+| Agent tests (`npm run test:agent`) | 86 passed |
+| Smoke (`npm run e2e`) | 10 passed |
+| Flows (`npm run e2e:flows`) | 53 passed (46 earlier, 7 planner) |
+
+- One flows test about private data failed once in one full run (two matching elements). It passed 8 of 8
+  twice on its own and in the next full run. Treated as an older load flake, not proved.
+- The console line "Couldn't delete the section" in the flows output is forced by an existing test.
+- slop-critic said "fix first"; fixed: plan day carried to another class, retyped row erasing the competency,
+  save failures without a clear message, No class range with no limit, `lessonPlans` missing from the backup,
+  `--plan-day` with no value, and smaller navigation and term issues.
+- app-auditor quick said "ready"; two small tap sizes fixed.
+- Left as is (low): "Remove day" only checks posts loaded when the class was opened; leaving Add plan by the
+  breadcrumb drops typed rows; row errors are not linked to their fields for screen readers.
+- Not verified: live database, Safari or iPhone, a real phone, ian's real schedule and BOW.
+
+---
+
+## Earlier: 2026-12-29 · quick (Lesson Planner Part 1, ticket T6), emulator and localhost only
 
 Scope: automatic Week and Day order (T1 to T5, with the review fixes in 67305fc). Driven with Playwright
 (Chromium) on the Auth and Firestore emulators with made-up accounts. Comparisons with "before" use commit
