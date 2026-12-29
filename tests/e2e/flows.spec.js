@@ -6,8 +6,6 @@
 
 import { test, expect } from "@playwright/test";
 import { doc, setDoc, updateDoc, getDoc, collection, getDocs } from "firebase/firestore";
-import { initializeTestEnvironment } from "@firebase/rules-unit-testing";
-import { readFileSync } from "node:fs";
 import { PROJECT, testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, setTestRules, addSuperAdmin, useTestAdmins, seedDocs, readDoc } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
