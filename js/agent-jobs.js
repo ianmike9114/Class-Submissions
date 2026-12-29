@@ -67,6 +67,60 @@ export function watchUnsent({ ownerEmail, sectionId }, onJobs, onError) {
   return onSnapshot(q, (snap) => onJobs(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), onError);
 }
 
+export const watchJob = (id, onJob, onError) =>
+  onSnapshot(jobDoc(id), (snap) => onJob(snap.exists() ? { ...snap.data(), id } : null), onError);
+
+// Finished checks of one class that can still be undone. Equality filters only: no extra index.
+export function watchUndoable({ ownerEmail, sectionId }, onJobs, onError) {
+  const q = query(collection(db, "agentJobs"), where("ownerEmail", "==", ownerEmail),
+    where("sectionId", "==", sectionId), where("type", "==", "checkAll"), where("undoable", "==", true));
+  return onSnapshot(q, (snap) => onJobs(snap.docs.map((d) => ({ ...d.data(), id: d.id }))), onError);
+}
+
+const reviewDoc = (id) => doc(db, "agentReviews", id);
+export const watchReview = (id, onReview, onError) =>
+  onSnapshot(reviewDoc(id), (snap) => onReview(snap.exists() ? snap.data() : null), onError);
+
+// Only if the table is still the one on screen.
+export function saveReview(id, rev, rows) {
+  return runTransaction(db, async (tx) => {
+    if ((await tx.get(reviewDoc(id))).data()?.rev !== rev) throw new Error("review-changed");
+    tx.update(reviewDoc(id), { rows, rev: rev + 1, updatedAt: serverTimestamp() });
+  });
+}
+
+// Publishes exactly the check and the table that were on screen.
+export function approveCheck(id, hash, rev) {
+  return runTransaction(db, async (tx) => {
+    const job = (await tx.get(jobDoc(id))).data();
+    const review = (await tx.get(reviewDoc(id))).data();
+    if (!["ready", "needs"].includes(job?.state)) return false;
+    if (job.previewHash !== hash) throw new Error("preview-changed");
+    if (review?.rev !== rev) throw new Error("review-changed");
+    tx.update(jobDoc(id), {
+      state: "approved", approvedHash: hash, approvedAt: serverTimestamp(), approvedReviewRev: rev, updatedAt: serverTimestamp(),
+    });
+    return true;
+  });
+}
+
+// Cancels a check and deletes its table of names and scores, if there is one.
+async function dropCheck(tx, id, has) {
+  tx.update(jobDoc(id), { state: "cancelled", updatedAt: serverTimestamp() });
+  if (has) tx.delete(reviewDoc(id));
+}
+export const cancelCheck = (id) => runTransaction(db, async (tx) => {
+  await dropCheck(tx, id, (await tx.get(reviewDoc(id))).exists());
+});
+export function recheck(oldId, newId, job) {
+  return runTransaction(db, async (tx) => {
+    if ((await tx.get(jobDoc(newId))).exists()) return false;
+    await dropCheck(tx, oldId, (await tx.get(reviewDoc(oldId))).exists());
+    tx.set(jobDoc(newId), fresh(job));
+    return true;
+  });
+}
+
 export function watchStatus(ownerEmail, onSeen) {
   return onSnapshot(doc(db, "agentStatus", ownerEmail),
     (snap) => onSeen(snap.data()?.lastSeen?.toMillis?.() || 0), () => onSeen(0));
@@ -84,11 +138,16 @@ export function jobText(job, offline, lastSeen = "") {
   const away = `Laptop offline. ${lastSeen ? `Last seen ${lastSeen}.` : "It has not been seen yet."}`;
   if (job.state === "waiting") return offline ? away : "In line.";
   if (job.state === "working" && offline) return `${away} The job goes on when it is back.`;
-  const item = job.type === "makeItem";
-  if (job.state === "working") return item ? "Working. The laptop is making the files." : "Working. The laptop is splitting the file into days.";
-  if (job.state === "ready") return item ? "Check it, then press Send." : "Check the day split, then save.";
-  if (job.state === "approved") return offline ? away : "Send is in line.";
-  if (job.state === "sending") return offline ? `${away} Sending goes on when it is back.` : "Sending.";
+  const [doing, ready] = {
+    makeItem: ["Working. The laptop is making the files.", "Check it, then press Send."],
+    checkAll: ["Working. The laptop is checking the work.", "Check the table, then publish."],
+    undoPublish: ["Working. The laptop is taking the scores back.", ""],
+  }[job.type] || ["Working. The laptop is splitting the file into days.", "Check the day split, then save."];
+  const [queued, going] = job.type === "checkAll" ? ["Publish is in line.", "Publishing"] : ["Send is in line.", "Sending"];
+  if (job.state === "working") return doing;
+  if (job.state === "ready") return ready;
+  if (job.state === "approved") return offline ? away : queued;
+  if (job.state === "sending") return offline ? `${away} ${going} goes on when it is back.` : `${going}.`;
   if (job.state === "needs") return `Needs you. ${job.reason || "The job stopped."}`;
   return "";
 }

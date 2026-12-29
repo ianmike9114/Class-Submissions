@@ -2599,12 +2599,13 @@ async function openPlanner(sectionId) {
   card.classList.remove("hidden");
   card.innerHTML = '<p class="muted">Loading the lesson plan…</p>';
   try {
-    const { mountPlanner } = await import("./planner-ui.js?v=6");
+    const { mountPlanner } = await import("./planner-ui.js?v=7");
     if (state.sectionId !== sectionId || planner) return;
     planner = mountPlanner(card, {
       ownerEmail: ADMIN_EMAIL, sectionId, term: state.subjectTerm, schoolYear: state.subjectYear,
       posts: state.sectionPosts?.sectionId === sectionId ? state.sectionPosts.posts : null,
       openPost: openAssignment,
+      onScoresChanged: () => refreshNotifications(),
       onPlan: (plan) => { state.plan = plan; refreshPlanDaySelects(); },
     });
   } catch (err) {

@@ -6,7 +6,7 @@ import { escAttr as esc } from "./shared.js?v=5";
 import {
   newJobId, createJob, watchJobs, watchUnsent, watchStatus, cancelJob, retryJob,
   approveJob, reviseJob, markChatSent, helperOffline, jobText,
-} from "./agent-jobs.js?v=3";
+} from "./agent-jobs.js?v=4";
 
 const KINDS = [["module", "Module"], ["written", "Written Work"], ["performance", "Performance Task"]];
 const TASK_TYPES = [["paper", "Phone or paper only"], ["lab", "Computer lab"], ["community", "Real-life community task"], ["video", "Short video or demo"]];
