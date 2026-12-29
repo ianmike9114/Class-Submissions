@@ -146,6 +146,16 @@ export const plain = (s) => String(s ?? "").toLowerCase().replace(/[^\p{L}\p{N}]
 export const containsPhrase = (text, phrase) => !!plain(phrase) && ` ${plain(text)} `.includes(` ${plain(phrase)} `);
 export const answersOf = (item) => [item.answer, ...(item.accept || [])].filter(isText);
 
+// True when the text is written like an answer key, or lists answers by number.
+export function looksLikeKey(text, key) {
+  if (/correct answers? (is|are)\b|answer key\s*[:=]|\banswers?\s*[:=]\s*([A-H]\b[\s,]*){3}/i.test(text)) return true;
+  if (!key) return false;
+  const short = new Set(keyItems(key).filter((i) => !i.open).flatMap(answersOf).map(plain));
+  // three or more "1. B" / "2) True" pairs that are answers in the key
+  const numbered = [...String(text).matchAll(/(?<![\w.-])\d{1,2}\s*(?:[.):]\s+|=\s*)([\p{L}\p{N}]+)(?=\s*(?:[,;.]|$|\d{1,2}\s*[.):=]))/gu)];
+  return numbered.filter((m) => short.has(plain(m[1]))).length >= 3;
+}
+
 // Why this post would expose the key, or null. A single short answer or a reworded one is not caught.
 export function postLeak(post, key, fileIds = []) {
   // `texts` and `links` are the planner preview's rubric, chat message and file links.
@@ -156,15 +166,11 @@ export function postLeak(post, key, fileIds = []) {
     return "a link points to the answer key file";
   }
   if (!key) return null;
-  const items = keyItems(key);
-  const long = items.flatMap(answersOf).filter((a) => plain(a).split(" ").length >= 5);
-  const short = new Set(items.filter((i) => !i.open).flatMap(answersOf).map(plain));
+  const long = keyItems(key).flatMap(answersOf).filter((a) => plain(a).split(" ").length >= 5);
   for (const text of written) {
     if (/correct answers? (is|are)\b|answer key\s*[:=]|\banswers?\s*[:=]\s*([A-H]\b[\s,]*){3}/i.test(text)) return "the text reads like an answer key";
     if (long.some((a) => containsPhrase(text, a))) return "the text contains an answer from the key";
-    // three or more "1. B" / "2) True" pairs that are answers in the key
-    const numbered = [...text.matchAll(/(?<![\w.-])\d{1,2}\s*(?:[.):]\s+|=\s*)([\p{L}\p{N}]+)(?=\s*(?:[,;.]|$|\d{1,2}\s*[.):=]))/gu)];
-    if (numbered.filter((m) => short.has(plain(m[1]))).length >= 3) return "the text lists numbered answers from the key";
+    if (looksLikeKey(text, key)) return "the text lists numbered answers from the key";
   }
   return null;
 }

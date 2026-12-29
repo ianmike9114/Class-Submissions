@@ -1,0 +1,19 @@
+{
+  "header": {
+    "region": "REGION NAME",
+    "division": "SCHOOLS DIVISION NAME",
+    "schoolAddress": "SCHOOL NAME AND ADDRESS",
+    "teacherName": "TEACHER NAME",
+    "teacherTitle": "TEACHER POSITION"
+  },
+  "sections": {
+    "SECTION_ID_FROM_LMS_LIST": {
+      "classFolder": "Grade 10 - Orchid - CSS",
+      "subject": "SUBJECT NAME",
+      "learningArea": "LEARNING AREA",
+      "gradeLevel": "10",
+      "chatName": "EXACT GROUP CHAT NAME",
+      "chatUrl": "https://www.messenger.com/t/0000000000"
+    }
+  }
+}
