@@ -58,6 +58,8 @@ export function runClaude({ prompt, schema, cwd, timeoutMs = 300000, spawnImpl =
     };
     const stop = (kind) => { child.kill(); finish({ ok: false, kind }); };
     const timer = setTimeout(() => stop("timeout"), timeoutMs);
+    child.stdout.setEncoding("utf8"); // a letter may arrive split in two
+    child.stderr.setEncoding("utf8");
     child.stdout.on("data", (d) => { out += d; if (out.length > MAX_OUTPUT) stop("bad"); });
     child.stderr.on("data", (d) => { if (err.length < 10000) err += d; });
     child.on("error", () => finish({ ok: false, kind: "failed" }));

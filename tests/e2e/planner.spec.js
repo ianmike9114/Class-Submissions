@@ -399,9 +399,13 @@ test("a BOW goes to the laptop, and the day split is checked and saved", async (
   await expect(p.locator("#planner-bow")).toContainText("sent to Claude through your laptop");
   await p.locator("#planner-bow-send").click();
   await expect(p.locator("#planner-message")).toHaveText("Choose the file first.");
+  await p.locator("#planner-tab-type").click();
+  await expect(p.locator("#planner-message")).toHaveText("");
+  await p.locator("#planner-tab-bow").click();
   await p.locator("#planner-bow-file").setInputFiles(bowFile());
   await p.locator("#planner-bow-send").dblclick();
   await expect(p.locator("#planner-job-text")).toHaveText("Laptop offline. It has not been seen yet.");
+  await expect(p.locator("#planner-bow")).toBeFocused(); // keyboard users are not sent to the page top
   const sent = await jobsOf("bow-sec");
   expect(sent).toHaveLength(1);
   expect(sent[0].state).toBe("waiting");
@@ -439,6 +443,7 @@ test("a BOW goes to the laptop, and the day split is checked and saved", async (
     ],
   } } });
   await expect(p.locator("#planner-bow")).toContainText("File says 3 days, plan has 2");
+  await expect(p.locator("#planner-bow")).toContainText("Week numbers could not be checked against the file.");
   await expect(p.locator("#planner-bow")).toContainText("Could not read this from the file");
   await expect(row(p, 0).locator('[data-field="topic"]')).toHaveValue("<img src=x onerror=alert(1)>");
   await expect(row(p, 0).locator('[data-field="date"]')).toHaveValue("2030-07-01");
@@ -446,6 +451,7 @@ test("a BOW goes to the laptop, and the day split is checked and saved", async (
   await awake(); // a change elsewhere must not wipe what was typed
   await p.locator("#planner-bow-save").click();
   await expect(row(p, 1).locator("span.planner-error")).toHaveText("Type the topic.");
+  await expect(row(p, 1).locator('[data-field="topic"]')).toBeFocused();
   await expect(row(p, 0).locator('[data-field="topic"]')).toHaveValue("Made-up loops");
   expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
   await row(p, 1).locator("[data-planner-row-remove]").click();

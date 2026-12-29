@@ -408,6 +408,8 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     const last = [...plan.days].sort(byWeekDay).at(-1);
     addRow(after(last));
     const tab = (bow) => {
+      message = ""; // a message belongs to the tab it was shown on
+      say();
       $("#planner-type").hidden = bow;
       $("#planner-bow").hidden = !bow;
       for (const [id, on] of [["#planner-tab-type", !bow], ["#planner-tab-bow", bow]]) {
@@ -452,6 +454,8 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
       : !posts ? "The posts are still loading. Try again in a moment."
       : mergeRows(plan, rows, posts).plan.days.length > MAX_DAYS ? `A plan holds up to ${MAX_DAYS} lessons.` : "";
     say();
+    // A long list: show the first marked row, or Save looks like it did nothing.
+    if (errors.length) boxes[errors[0].index].querySelector(`[data-field="${errors[0].field}"]`).focus();
     if (message) return;
     button.disabled = true;
     let kept = [];
@@ -505,6 +509,12 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     if (job) w.id = newJobId(); // the next upload is a new job
     w.drawn = key;
     w.edited = false;
+    // The button that was pressed is gone after a redraw; keep the keyboard here.
+    queueMicrotask(() => {
+      if (document.activeElement !== document.body || box.hidden) return;
+      box.tabIndex = -1;
+      box.focus({ preventScroll: true });
+    });
     if (!job) { drawUpload(w, box); return; }
     if (job.state === "ready") { drawCheck(w, box, job); return; }
     box.innerHTML = `<p id="planner-job-text">${esc(jobText(job, offline, seen))}</p>
@@ -567,7 +577,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     const dated = proposeDates(merged.days, merged);
     const weeks = [...new Set(rows.map((r) => r.week))];
     box.innerHTML = `<h4>Check the day split</h4>
-      ${(job.preview?.warnings || []).filter((t) => !t.startsWith("Week ")).map((t) => `<p class="muted">${esc(t)}</p>`).join("")}
+      ${(job.preview?.warnings || []).filter((t) => !/^Week \d+:/.test(t)).map((t) => `<p class="muted">${esc(t)}</p>`).join("")}
       <div id="planner-bow-rows">${weeks.map((week) => {
         const mine = rows.filter((r) => r.week === week);
         const said = mine[0].fileDays;

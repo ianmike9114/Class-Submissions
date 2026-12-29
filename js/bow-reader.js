@@ -156,17 +156,23 @@ export function bowFacts(text) {
   const unsure = new Set();
   let columns = null;
   let current = [];
+  let broke = false; // text between the header and this row
   for (const line of String(text).split("\n")) {
     const row = /^\| (.*) \|$/.exec(line)?.[1].split(" | ");
-    if (!row) continue;
-    const week = row.findIndex((c) => /^\s*week(s|\s*(no\.?|number|#))?\s*$/i.test(c));
+    if (!row) { broke = true; continue; }
+    const week = row.findIndex((c) => /^\s*week(\/s|\(s\)|s)?(\s*(no\.?|number|#))?\s*$/i.test(c));
     if (week !== -1) {
       columns = { week, days: row.findIndex((c) => /\bdays\b|duration/i.test(c)) };
       current = [];
+      broke = false;
       continue;
     }
     if (!columns) continue;
     const named = row[columns.week] || "";
+    // After a break, a row that starts with no week number is another table's header.
+    if (broke && named !== SAME && named.trim() && !weeksIn(named).length) columns = null;
+    if (!columns) continue;
+    broke = false;
     if (named !== SAME && named.trim()) current = weeksIn(named);
     const counted = columns.days === -1 ? "" : (row[columns.days] || "").trim();
     const count = /^(\d{1,2})(\s*days?)?$/i.exec(counted)?.[1];
@@ -179,7 +185,8 @@ export function bowFacts(text) {
   }
   if (!weeks.size) {
     for (const line of String(text).split("\n")) {
-      if (!/^\s*(\|\s*)?weeks?\s*\d/i.test(line)) continue;
+      // A heading such as "Week 3: ...", not a sentence that mentions a week.
+      if (!/^\s*(\|\s*)?weeks?\s*\d+(\s*(-|–|—|to|&)\s*(week\s*)?\d+)?\s*($|[:.|,(–—-])/i.test(line)) continue;
       for (const w of weeksIn(line.replace(/^\s*\|\s*/, ""))) weeks.set(w, null);
     }
   }

@@ -74,3 +74,21 @@ describe("bowFacts", () => {
     expect(facts(para("No numbers here"))).toBeNull();
   });
 });
+
+describe("bowFacts on headers and later tables", () => {
+  const facts = (body) => {
+    const f = bowFacts(documentXmlToText(documentXml(body)).text);
+    return f && [...f.weeks.keys()];
+  };
+  it("accepts Week/s, and a sentence about a week is not a week list", () => {
+    expect(facts(table([["Week/s", "Topic"], ["1", "a"], ["2", "b"]]) + para("Week 8 is the examination week."))).toEqual([1, 2]);
+    expect(facts(para("Week 8 is the examination week."))).toBeNull();
+  });
+  it("takes no weeks from a later, unrelated table", () => {
+    const later = table([["No.", "Reference"], ["7", "A made-up book"], ["9", "Another"]]);
+    expect(facts(table([["Week", "Topic"], ["1", "a"], ["2", "b"]]) + para("References") + later)).toEqual([1, 2]);
+  });
+  it("still reads a table that continues after a break", () => {
+    expect(facts(table([["Week", "Topic"], ["1", "a"]]) + para("Continued") + table([["2", "b"]]))).toEqual([1, 2]);
+  });
+});

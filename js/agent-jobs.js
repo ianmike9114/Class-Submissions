@@ -29,7 +29,7 @@ export function watchJobs({ ownerEmail, sectionId }, onJobs, onError) {
   const q = query(collection(db, "agentJobs"),
     where("ownerEmail", "==", ownerEmail), where("sectionId", "==", sectionId), where("state", "in", UNFINISHED));
   const at = (job) => job.createdAt?.toMillis?.() ?? Infinity; // not yet stamped = just made
-  return onSnapshot(q, (snap) => onJobs(snap.docs.map((d) => ({ id: d.id, ...d.data() })).sort((a, b) => at(b) - at(a))), onError);
+  return onSnapshot(q, (snap) => onJobs(snap.docs.map((d) => ({ ...d.data(), id: d.id })).sort((a, b) => at(b) - at(a))), onError);
 }
 
 export function watchStatus(ownerEmail, onSeen) {
@@ -46,9 +46,9 @@ export const retryJob = (id) => move(id, "waiting");
 export const helperOffline = (lastSeenMs, now = Date.now()) => !lastSeenMs || now - lastSeenMs > OFFLINE_MS;
 
 export function jobText(job, offline, lastSeen = "") {
-  if (job.state === "waiting") {
-    return offline ? `Laptop offline. ${lastSeen ? `Last seen ${lastSeen}.` : "It has not been seen yet."}` : "In line.";
-  }
+  const away = `Laptop offline. ${lastSeen ? `Last seen ${lastSeen}.` : "It has not been seen yet."}`;
+  if (job.state === "waiting") return offline ? away : "In line.";
+  if (job.state === "working" && offline) return `${away} The job goes on when it is back.`;
   if (job.state === "working") return "Working. The laptop is splitting the file into days.";
   if (job.state === "ready") return "Check the day split, then save.";
   if (job.state === "needs") return `Needs you. ${job.reason || "The job stopped."}`;

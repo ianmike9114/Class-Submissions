@@ -20,6 +20,9 @@ describe("job wording", () => {
     expect(jobText({ state: "waiting" }, true, "today")).toBe("Laptop offline. Last seen today.");
     expect(jobText({ state: "waiting" }, true)).toBe("Laptop offline. It has not been seen yet.");
   });
+  it("does not claim work is going on while the laptop is off", () => {
+    expect(jobText({ state: "working" }, true, "today")).toBe("Laptop offline. Last seen today. The job goes on when it is back.");
+  });
   it("gives the reason when it needs him", () => {
     expect(jobText({ state: "needs", reason: "Claude limit reached. Try again later." }, false))
       .toBe("Needs you. Claude limit reached. Try again later.");

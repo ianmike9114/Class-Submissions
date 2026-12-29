@@ -110,3 +110,20 @@ describe("runClaude", () => {
     expect(findClaude({ PATH: "/npm" }, () => false)).toBeNull();
   });
 });
+
+describe("runClaude text", () => {
+  it("keeps a letter that arrives split across two pieces", async () => {
+    const bytes = Buffer.from(JSON.stringify({ structured_output: { note: "ñ" } }));
+    const cut = bytes.indexOf(0xc3) + 1;
+    const fake = fakeSpawn({ hang: true });
+    const pending = run(fake);
+    const { child } = fake.calls[0];
+    child.stdout.write(bytes.subarray(0, cut));
+    child.stdout.write(bytes.subarray(cut));
+    setImmediate(() => child.emit("close", 0));
+    expect(await pending).toEqual({ ok: true, data: { note: "ñ" } });
+  });
+  it("is asked to number days from 1 in each week", () => {
+    expect(buildPrompt("x")).toContain("from 1 again in every week");
+  });
+});
