@@ -26,12 +26,12 @@ button and a Check all button. What and why: `docs/brief.md`. Structure: `docs/s
   Check it inside `teacher.js` with names already imported there. `isSuperAdmin()` is not enough, because there are two.
 - **Never edit `js/firebase-config.js`.** It is imported without a `?v=`, so on a slow connection a new page can load
   the old cached copy, and a missing export stops the whole page for every teacher.
-- Git has no identity set on this Windows account. Commit with the GitHub noreply identity already used by the latest
-  commits (`git log -1 --format='%an <%ae>' origin/main`), through `git -c user.name=... -c user.email=...`. Never a
+- Git has no identity set on this Windows account. Commit with the GitHub noreply identity already used by the
+  plan commit (`git log -1 --format='%an <%ae>' -- docs/spec.md`; check it ends in `noreply.github.com`), through `git -c user.name=... -c user.email=...`. Never a
   personal email address: the repository is public.
 - Every new worktree: run `npm ci` first. The main checkout's `node_modules` is incomplete.
-- **Java 17 is needed** for `test:rules`, `test:agent` and `e2e:flows`, and was not installed on 2026-12-29. Installing
-  it needs ian's OK. Without it only `npm test` and `npm run e2e` can run here; do not mark a ticket done on those alone.
+- **Java 17** (Temurin) was installed on 2026-12-29 for `test:rules`, `test:agent` and `e2e:flows`. If `java` is not
+  found, the shell started before the install: add `C:/Program Files/Eclipse Adoptium/jdk-17*/bin` to PATH for that shell.
 - Set a different `PW_PORT` in each worktree. Playwright reuses any server already on port 8420, so tests could pass
   against another worktree's code.
 - Until T0 is merged, never run `test:agent` while `e2e:flows` runs: the old runner stops every Firestore emulator.
@@ -178,12 +178,11 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 - Last updated: 2026-12-29
 - Branch: `feature/lesson-planner` · Committed: plan only · Deployed: no
 - State: brief, prototype, structure plan and tickets done. No LMS code changed.
-- Test status: `npm test` 334 of 334 passed on this branch before any code change (2026-12-29). Other suites not run: no Java.
+- Test status: `npm test` 334 of 334 passed on this branch before any code change (2026-12-29). `npm run test:rules` 151 of 151 passed after Java 17 was installed. `test:agent`, `e2e` and `e2e:flows` not run yet.
 - Plan reviewed by an independent agent on 2026-12-29: 12 findings, all written into the tickets or `docs/spec.md`.
 
 ## Next
-1. ian OKs installing Java 17.
-2. A Sonnet 5.6 session starts T0 and T1.
+1. A Sonnet 5.6 session starts T0 and T1.
 
 ## Open questions for ian
 - Automatic group chat sending: drop it (suggested) or keep it as a later add-on? Does not block Part 1.
