@@ -72,13 +72,41 @@ export function buildItemPrompt({ kind, taskType, note }, day, cfg, plan, app, e
   ].filter(Boolean).join("\n\n");
 }
 
-// Loose on purpose: the app's validators below are the real check.
-export const schemaFor = (kind) => ({
-  type: "object",
-  required: kind === "performance" ? ["title", "grasps", "instructions", "rubric"]
-    : kind === "written" ? ["worksheet"]
-      : ["learningCompetency", "introduction", "generalization", "worksheet"],
-});
+// Claude needs the whole shape spelled out, or it fills the keys with empty
+// values. The app's validators below are still the real check.
+const str = { type: "string" };
+const int = { type: "integer" };
+const list = (items) => ({ type: "array", items });
+const obj = (properties, required = Object.keys(properties)) => ({ type: "object", properties, required });
+const TYPES = ["mcq", "identification", "reflection", "trueFalse", "matching", "fillBlank", "classification", "essay", "sequencing", "errorSpotting", "graphicOrganizer"];
+const item = obj({
+  question: str, choices: list(str), correctIndex: int, prompt: str, statement: str, sentence: str,
+  answer: { type: ["string", "boolean"] }, label: str, categoryIndex: int, text: str, error: str, correction: str,
+}, []);
+const activity = obj({
+  title: str, type: { type: "string", enum: TYPES }, directions: str, items: list(item),
+  columnA: list(str), columnB: list(str), correctPairs: list(int), categories: list(str),
+  steps: list(str), correctOrder: list(int), columns: list(str),
+  rows: list(obj({ label: str, cells: list(str) }, [])), rubric: list(obj({ criteria: str, points: int })),
+}, ["type", "directions"]);
+const worksheet = obj({ activities: list(activity), summativeEvaluation: obj({ activities: list(activity) }) });
+const SCHEMAS = {
+  performance: obj({
+    title: str, productType: str, melc: obj({ text: str }),
+    grasps: obj({ goal: str, role: str, audience: str, situation: str, product: str, standards: str }),
+    instructions: list(str), deliverables: list(str), timeline: list(obj({ day: str, task: str })),
+    rubric: obj({ criteria: list(obj({ name: str, descriptors: list(str) })) }),
+    teacherNotes: obj({ materials: list(str), grouping: str, timeAllotment: str, differentiation: obj({ support: str, challenge: str }) }),
+  }),
+  written: obj({ worksheet }),
+  module: obj({
+    learningCompetency: str, contentStandard: str, expectations: list(str), pretest: activity,
+    introduction: obj({ sections: list(obj({ heading: str, paragraphs: list(str), callout: obj({ kind: str, text: str }) }, ["heading", "paragraphs"])) }),
+    generalization: obj({ paragraphs: list(str) }), worksheet,
+    references: obj({ books: list(str), onlineSources: list(str) }),
+  }),
+};
+export const schemaFor = (kind) => SCHEMAS[kind];
 
 function problems(data, kind, app) {
   try {
