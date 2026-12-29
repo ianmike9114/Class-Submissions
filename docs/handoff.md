@@ -40,13 +40,13 @@ button and a Check all button. What and why: `docs/brief.md`. Structure: `docs/s
 ### Tickets
 | ID | Title | Agent | Status | Depends on |
 |---|---|---|---|---|
-| T0 | Save the 11 unpushed agent commits | engineer | todo | - |
-| T1 | Topic sorting helper | engineer | todo | - |
-| T2 | Teacher page: automatic order, safe topic saves | engineer | todo | T1 |
-| T3 | Learner page: Week > Day outline | engineer | todo | T1 |
-| T4 | Agent posts register their topic | engineer | todo | T0 |
-| T5 | Notes and version bump | engineer | todo | T2, T3, T4 |
-| T6 | Check: `slop-critic`, then `app-auditor` quick | slop-critic, app-auditor | todo | T5 |
+| T0 | Save the 11 unpushed agent commits | engineer | done | - |
+| T1 | Topic sorting helper | engineer | done | - |
+| T2 | Teacher page: automatic order, safe topic saves | engineer | done | T1 |
+| T3 | Learner page: Week > Day outline | engineer | done | T1 |
+| T4 | Agent posts register their topic | engineer | done | T0 |
+| T5 | Notes and version bump | engineer | done | T2, T3, T4 |
+| T6 | Check: `slop-critic`, then `app-auditor` quick | slop-critic, app-auditor | done | T5 |
 
 T0 and T1 can run together once Java is installed; T1 alone can start without it. T2 and T3 touch different pages, but both use the e2e emulators, so run their
 e2e tests one at a time. T0 is its own branch and pull request.
@@ -162,7 +162,7 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 
 ### Release of Part 1 (each line needs ian's OK)
 1. T0's pull request: 4 green checks, merge.
-2. T5's branch: pull request, 4 green checks, merge. Vercel then puts it live.
+2. The Part 1 branch (`claude/lesson-planner-part-1-87fb2b`): pull request, 4 green checks, merge. Vercel then puts it live.
 3. ian ticks the box in Test Section, checks both pages, then Grade 10 CSS.
 4. To undo: untick the box. No data was changed. If the page itself breaks, revert the merge.
 
@@ -176,13 +176,29 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 
 ## Now
 - Last updated: 2026-12-29
-- Branch: `feature/lesson-planner` · Committed: plan only · Deployed: no
-- State: brief, prototype, structure plan and tickets done. No LMS code changed.
-- Test status: `npm test` 334 of 334 passed on this branch before any code change (2026-12-29). `npm run test:rules` 151 of 151 passed after Java 17 was installed. `test:agent`, `e2e` and `e2e:flows` not run yet.
-- Plan reviewed by an independent agent on 2026-12-29: 12 findings, all written into the tickets or `docs/spec.md`.
+- Part 1 is built, reviewed and audited. Committed locally only: **not pushed, not merged, not deployed.**
+- Branches: `feature/agent-answer-key` (T0, its own pull request) and `claude/lesson-planner-part-1-87fb2b`
+  (T1 to T6; it also contains T0). `feature/lesson-planner` still holds only the plan.
+- Test status on the final code: `npm test` 448, `test:agent` 80, `test:rules` 151, `e2e` 10, `e2e:flows` 46,
+  all passed. On the T0 branch alone: `npm test` 415, `test:agent` 73.
+- Reports: `docs/test-report.md` (top section). No `firestore.rules` change.
+- T0 changes only agent tools, their tests, the two agent skills, `.gitignore` and `.vercelignore`
+  (`git diff origin/main --name-only` on that branch). No keys or learner names found in its commits.
+  Its 11 older commits carry a personal email as author, as most of the history on `main` already does.
+- Watch a walkthrough with made-up data (PowerShell, this worktree, Java 17 on PATH, a free `PW_PORT`):
+  `npx firebase emulators:exec --only "auth,firestore" --project demo-lms-e2e "npx playwright test -c playwright.flows.config.js -g outline --headed"`
+  Do not preview on localhost without `?emu=1`: that reads and writes the live database.
+
+### Known limits of Part 1
+- The term in a topic name is ignored: in a class that mixes terms, "Week 2" of both terms share one week.
+- A learner page that is already open shows the new order after a reload.
+- In a class without automatic order, a topic added by the agent is listed above older posts whose topics
+  were never added to the list.
+- Not tried: real phone, Safari, Firefox, screen reader, the live Test Section.
 
 ## Next
-1. A Sonnet 5.6 session starts T0 and T1.
+1. ian approves the release steps under "Release of Part 1", one at a time.
+2. Part 2 is a later run. Do not start it from this one.
 
 ## Open questions for ian
 - Automatic group chat sending: drop it (suggested) or keep it as a later add-on? Does not block Part 1.
@@ -196,6 +212,7 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 
 ## Log
 <!-- newest first, one or two lines per session -->
+- 2026-12-29: Built Part 1 (T0 to T6). Review found 3 bugs and the audit 1, all fixed with tests. Nothing pushed.
 - 2026-12-29: Planned Lesson Planner and agent buttons: brief, prototype, spec, tickets for Part 1. Nothing built.
 - 2026-12-19: Built Phase A (T1-T4). Unit 204, rules 95, agent 35, e2e 6, e2e:flows 17 passed (two one-off flakes passed on rerun; agent suite run on port 8180).
 - 2026-12-19: Roadmap (`LMS_REVIEW.md`, PR #112 merged). Planned Phase A (backup + error inbox), tickets T1-T4 above; not built yet.
