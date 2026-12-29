@@ -1,5 +1,6 @@
-// Browser error reporter: page errors are saved to the clientErrors collection,
-// which only super admins can read (teacher.html Settings -> Error inbox).
+// Browser error reporter: page errors and failed dashboard loads are saved to the
+// clientErrors collection, which only super admins can read (teacher.html
+// Settings -> Error inbox).
 // It must never throw, never show anything, and write nothing when signed out.
 // Firebase is imported lazily so the pure helpers can be unit tested in Node.
 
@@ -8,6 +9,11 @@ const SEEN_KEY = "lms.errorsSeen";
 // Field limits: keep in step with match /clientErrors in firestore.rules.
 const LIMITS = { message: 500, stack: 2000, page: 300, source: 300, userAgent: 300, role: 50, appVersion: 50 };
 const EXTENSION = /(chrome|moz)-extension:\/\//;
+// Failed loads wait here until the database takes them (see createReporter).
+const QUEUE_KEY = "lms.loadErrors";
+const QUEUE_MAX = 5;
+const QUEUE_DAYS = 7;
+const EMAIL = /[\w.+-]+@[\w-]+(\.[\w-]+)+/g;
 
 const keyOf = (r) => `${r.message}|${r.source || ""}`;
 
@@ -39,22 +45,107 @@ export function trimReport(raw) {
   return out;
 }
 
-export function createReporter({ send, getUser, storage }) {
+function loadFailure(err) {
+  const message = String(err?.message || err || "");
+  const code = err?.code || (message.includes("Taking too long") ? "timeout" : err?.name || "unknown");
+  return { message: `Dashboard load failed [${code}]: ${message}`, stack: err?.stack };
+}
+
+// A report sent after its page load says when it really happened.
+function sentLate(message, at) {
+  const when = new Date(at).toLocaleString("en-PH", { timeZone: "Asia/Manila" });
+  return message.replace("]:", `] (happened ${when}, sent late):`).slice(0, LIMITS.message);
+}
+
+export function createReporter({ send, getUser, storage, queueStorage, online = () => true, now = Date.now }) {
   let count = 0;
   let seen = [];
-  return async function report(raw) {
+  let memoryQueue = [];
+  let blocked = false;
+  const fresh = new Set(); // queued by this page load
+  const inFlight = new Set(); // offline, addDoc stays pending instead of failing
+
+  function readSeen() {
+    try { seen = JSON.parse(storage.getItem(SEEN_KEY)) || seen; } catch { /* storage blocked */ }
+  }
+  function markSeen(report) {
+    seen = [...seen, keyOf(report)].slice(-50);
+    try { storage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* storage blocked */ }
+  }
+  function readQueue() {
+    if (!blocked) {
+      try { memoryQueue = JSON.parse(queueStorage.getItem(QUEUE_KEY)) || []; } catch { blocked = true; }
+    }
+    return memoryQueue.filter((e) => now() - e.at <= QUEUE_DAYS * 24 * 60 * 60 * 1000);
+  }
+  function writeQueue(queue) {
+    memoryQueue = queue;
+    try { queueStorage.setItem(QUEUE_KEY, JSON.stringify(queue)); } catch { blocked = true; }
+  }
+
+  async function sendQueued(entry, user) {
+    const late = !fresh.has(entry.id) || now() - entry.at > 60000;
+    const message = late ? sentLate(entry.report.message, entry.at) : entry.report.message;
+    count++;
+    inFlight.add(entry.id);
+    try {
+      await send({ ...entry.report, message, uid: user.uid, email: user.email });
+      markSeen(entry.report);
+      writeQueue(readQueue().filter((e) => e.id !== entry.id));
+    } finally {
+      inFlight.delete(entry.id);
+    }
+  }
+
+  const report = async function report(raw) {
     try {
       const user = await getUser();
       if (!user) return;
       const clean = trimReport(raw);
-      try { seen = JSON.parse(storage.getItem(SEEN_KEY)) || seen; } catch { /* storage blocked */ }
+      readSeen();
       if (!shouldReport(clean, { count, seen })) return;
       count++;
-      seen = [...seen, keyOf(clean)].slice(-50);
-      try { storage.setItem(SEEN_KEY, JSON.stringify(seen)); } catch { /* storage blocked */ }
+      markSeen(clean);
       await send({ ...clean, uid: user.uid, email: user.email });
     } catch { /* the reporter stays silent */ }
   };
+
+  // Sends what is waiting, but only the signed-in user's own: school phones are shared.
+  report.flush = async () => {
+    try {
+      const queue = readQueue();
+      writeQueue(queue); // drops expired entries
+      if (!queue.length || !online()) return;
+      const user = await getUser();
+      if (!user) return;
+      const mine = readQueue().filter((e) => e.uid === user.uid && !inFlight.has(e.id));
+      await Promise.allSettled(mine.slice(0, Math.max(0, MAX_PER_PAGE - count)).map((e) => sendQueued(e, user)));
+    } catch { /* the reporter stays silent */ }
+  };
+
+  // Stored before sending: when the database or network is down the write cannot
+  // land now. Only the uid is stored, never an email or name.
+  report.loadFailed = async (err, context) => {
+    try {
+      const user = await getUser();
+      if (!user) return;
+      const clean = trimReport({ ...context, ...loadFailure(err) });
+      for (const field of ["message", "stack"]) {
+        if (clean[field]) clean[field] = clean[field].replace(EMAIL, "[email]").slice(0, LIMITS[field]);
+      }
+      readSeen();
+      if (seen.includes(keyOf(clean))) return;
+      const queue = readQueue();
+      if (!queue.some((e) => e.uid === user.uid && e.report.message === clean.message)) {
+        const entry = { id: `${now()}-${Math.random().toString(36).slice(2)}`, uid: user.uid, at: now(), report: clean };
+        fresh.add(entry.id);
+        writeQueue([...queue, entry].slice(-QUEUE_MAX));
+      }
+      await report.flush();
+    } catch { /* the reporter stays silent */ }
+  };
+
+  return report;
 }
 
 export function initErrorReport({ page, role } = {}) {
@@ -67,6 +158,11 @@ export function initErrorReport({ page, role } = {}) {
       getItem: (k) => sessionStorage.getItem(k),
       setItem: (k, v) => sessionStorage.setItem(k, v),
     },
+    queueStorage: {
+      getItem: (k) => localStorage.getItem(k),
+      setItem: (k, v) => localStorage.setItem(k, v),
+    },
+    online: () => navigator.onLine !== false,
     async getUser() {
       const { auth } = await config();
       await auth.authStateReady(); // errors during start-up wait for the session
@@ -87,4 +183,14 @@ export function initErrorReport({ page, role } = {}) {
     const reason = e.reason;
     capture({ message: String(reason?.message || reason || ""), stack: reason?.stack });
   });
+  // Dispatched by showConnectionError in student.js and teacher.js: a caught
+  // load failure never reaches the two listeners above.
+  window.addEventListener("lms:load-error", async (e) => {
+    // version.json may still be hanging on a weak signal; do not wait for it.
+    const version = await Promise.race([appVersion, new Promise((r) => setTimeout(r, 2000))]);
+    report.loadFailed(e.detail, { page, role, userAgent: navigator.userAgent, appVersion: version });
+  });
+  window.addEventListener("online", () => report.flush());
+  // The login page redirects at once, which could cut a send in half.
+  if (page !== "index") report.flush();
 }

@@ -106,3 +106,119 @@ describe("createReporter", () => {
     await expect(make({ getUser: async () => { throw new Error("x"); } }).report({ message: "b" })).resolves.toBeUndefined();
   });
 });
+
+describe("failed dashboard loads", () => {
+  const DAY = 24 * 60 * 60 * 1000;
+  const KEY = "lms.loadErrors";
+  const err = (code = "resource-exhausted", message = "Quota exceeded.") => Object.assign(new Error(message), { code });
+  const page = { page: "student", role: "student" };
+  const queued = (s) => JSON.parse(s.getItem(KEY) || "[]");
+  const setup = (over = {}) => {
+    const queueStorage = over.queueStorage || fakeStorage();
+    const m = make({ queueStorage, ...over });
+    return { ...m, send: over.send || m.send, queueStorage };
+  };
+  const offline = () => setup({ online: () => false });
+
+  it("sends a prefixed message with the Firestore code, and leaves nothing queued", async () => {
+    const { send, report, queueStorage } = setup();
+    await report.loadFailed(err(), page);
+    expect(send).toHaveBeenCalledTimes(1);
+    const sent = send.mock.calls[0][0];
+    expect(sent).toMatchObject({ message: "Dashboard load failed [resource-exhausted]: Quota exceeded.", uid: "u1", email: USER.email, ...page });
+    expect(queued(queueStorage)).toEqual([]);
+  });
+  it("labels errors without a code, and keeps the rule limits and URL scrub", async () => {
+    const { send, report } = setup();
+    const slow = new Error("Taking too long " + "x".repeat(900));
+    slow.stack = "at f (https://a/x.js?oobCode=SECRET:1:2)";
+    await report.loadFailed(slow, page);
+    const sent = send.mock.calls[0][0];
+    expect(sent.message.startsWith("Dashboard load failed [timeout]: ")).toBe(true);
+    expect(sent.message).toHaveLength(500);
+    expect(sent.stack).toBe("at f (https://a/x.js:1:2)");
+  });
+  it("keeps the report while offline, with the uid but no email", async () => {
+    const { send, report, queueStorage } = offline();
+    await report.loadFailed(err("unavailable", "Offline for someone@test.com"), page);
+    expect(send).not.toHaveBeenCalled();
+    expect(queued(queueStorage)).toHaveLength(1);
+    expect(queued(queueStorage)[0].uid).toBe("u1");
+    expect(queueStorage.getItem(KEY)).not.toContain("@test.com");
+    expect(queueStorage.getItem(KEY)).not.toContain(USER.email);
+  });
+  it("sends it on a later page load with the original time, then removes it", async () => {
+    const first = offline();
+    await first.report.loadFailed(err("unavailable", "down"), page);
+    const at = Date.now();
+    const later = setup({ queueStorage: first.queueStorage, now: () => at + DAY });
+    await later.report.flush();
+    const { message } = later.send.mock.calls[0][0];
+    expect(message.startsWith("Dashboard load failed [unavailable] (happened ")).toBe(true);
+    expect(message).toContain("sent late): down");
+    expect(queued(first.queueStorage)).toEqual([]);
+    await later.report.flush();
+    expect(later.send).toHaveBeenCalledTimes(1);
+  });
+  it("never sends another user's entry", async () => {
+    const first = offline();
+    await first.report.loadFailed(err(), page);
+    const other = setup({ queueStorage: first.queueStorage, getUser: async () => ({ uid: "u2", email: "other@test.com" }) });
+    await other.report.flush();
+    expect(other.send).not.toHaveBeenCalled();
+    expect(queued(first.queueStorage)).toHaveLength(1);
+    const out = setup({ queueStorage: first.queueStorage, getUser: async () => null });
+    await out.report.flush();
+    expect(out.send).not.toHaveBeenCalled();
+  });
+  it("drops entries older than 7 days and keeps at most 5", async () => {
+    let time = 1000;
+    const a = setup({ online: () => false, now: () => time });
+    for (let i = 0; i < 8; i++) await a.report.loadFailed(err("internal", "e" + i), page);
+    expect(queued(a.queueStorage).map((e) => e.report.message.slice(-2))).toEqual(["e3", "e4", "e5", "e6", "e7"]);
+    time += 8 * DAY;
+    const b = setup({ queueStorage: a.queueStorage, now: () => time });
+    await b.report.flush();
+    expect(b.send).not.toHaveBeenCalled();
+    expect(queued(a.queueStorage)).toEqual([]);
+  });
+  it("keeps the entry when the send fails", async () => {
+    const send = vi.fn(async () => { throw new Error("denied"); });
+    const { report, queueStorage } = setup({ send });
+    await expect(report.loadFailed(err(), page)).resolves.toBeUndefined();
+    expect(queued(queueStorage)).toHaveLength(1);
+  });
+  it("does not send twice while a write is still pending (offline addDoc never resolves)", async () => {
+    let done;
+    const send = vi.fn(() => new Promise((r) => { done = r; }));
+    const { report, queueStorage } = setup({ send });
+    report.loadFailed(err(), page);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    report.loadFailed(err(), page);
+    report.flush();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(queued(queueStorage)).toHaveLength(1);
+    done();
+    await vi.waitFor(() => expect(queued(queueStorage)).toEqual([]));
+  });
+  it("a retry loop records it once", async () => {
+    const { send, report, queueStorage } = setup();
+    for (let i = 0; i < 10; i++) await report.loadFailed(err(), page);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(queued(queueStorage)).toEqual([]);
+  });
+  it("shares the 5-per-page cap, also when sends keep failing", async () => {
+    const send = vi.fn(async () => { throw new Error("denied"); });
+    const { report } = setup({ send });
+    for (let i = 0; i < 12; i++) await report.loadFailed(err(), page);
+    expect(send).toHaveBeenCalledTimes(5);
+  });
+  it("still sends, and never throws, when storage is blocked", async () => {
+    const broken = { getItem() { throw new Error("no"); }, setItem() { throw new Error("no"); } };
+    const { send, report } = setup({ queueStorage: broken, storage: broken });
+    await expect(report.loadFailed(err(), page)).resolves.toBeUndefined();
+    await expect(report.loadFailed(undefined, page)).resolves.toBeUndefined();
+    expect(send).toHaveBeenCalled();
+  });
+});

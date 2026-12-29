@@ -68,6 +68,12 @@ the key to `Content-Security-Policy`. Do not enforce before that. `version.json`
   users write (errors before sign-in are lost); at most 5 per page load, no repeat of the same
   message+source per tab; script-noise and browser-extension errors are skipped. It never shows
   anything and swallows failed writes.
+- Failed dashboard loads are caught errors, so `showConnectionError` (student.js, teacher.js)
+  dispatches `lms:load-error` and the reporter records `Dashboard load failed [code]: message`.
+  Each is first kept in `localStorage` (`lms.loadErrors`, max 5, 7 days, uid only, email addresses
+  blanked), removed once the write succeeds, and resent on a later dashboard load or when back online,
+  only while the same uid is signed in (shared phones). Late ones say when they happened. Same
+  5-per-page cap and per-tab dedupe. Two tabs, or a tab closed mid-send, can record one twice.
 - Query strings and hashes are cut from `source`/`stack` URLs (sign-in links, join codes). Message
   text is stored as thrown, so it can contain whatever the code put in it.
 - Only super admins can read or delete (rules). The card is in teacher.html Settings, reads the

@@ -752,6 +752,46 @@ test("a page error on student.html reaches the super admin's Error inbox only", 
   await teacher.ctx.close();
 });
 
+test("a caught load failure on student.html reaches the super admin's Error inbox", async ({ browser }) => {
+  // Service workers blocked so the route below really serves student.js.
+  const open = async (email, name, prepare) => {
+    const ctx = await browser.newContext({ serviceWorkers: "block" });
+    const p = await ctx.newPage();
+    await blockProduction(p);
+    await prepare?.(p);
+    await signIn(p, email, name);
+    return { ctx, p };
+  };
+
+  // The real student.js, with its dashboard load made to fail like a used-up quota.
+  const student = await open(STUDENT, "Juan Dela Cruz", (p) => p.route("**/js/student.js*", async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const start = "async function loadEverything() {";
+    expect(source).toContain(start);
+    await route.fulfill({ response, body: source.replace(start, `${start} throw Object.assign(new Error("E2E load quota"), { code: "resource-exhausted" });`) });
+  }));
+  await student.p.waitForURL(/student\.html/);
+  await expect(student.p.locator("#conn-error")).toContainText("The system is very busy right now.");
+  // A retry that fails again must not add a second report.
+  await student.p.locator("#conn-error button").click();
+  await expect(student.p.locator("#conn-error button")).toBeEnabled();
+  await expect.poll(() => student.p.evaluate(() => localStorage.getItem("lms.loadErrors"))).toBe("[]");
+  await student.ctx.close();
+
+  await allowSuperAdminInRules(SUPER);
+  const admin = await open(SUPER, "Admin Fake", (p) => addSuperAdmin(p, SUPER));
+  await admin.p.waitForURL(/teacher\.html/);
+  await expect(admin.p.locator("#role-badge")).toHaveText(/Admin/);
+  await admin.p.locator("#toggle-settings").click();
+  await admin.p.locator("#error-inbox > summary").click();
+  const row = admin.p.locator(".error-row", { hasText: "E2E load quota" });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Dashboard load failed [resource-exhausted]: E2E load quota");
+  await expect(row).toContainText(STUDENT);
+  await admin.ctx.close();
+});
+
 test("old random-id enrollment and a slow phone clock: submit, quiz, and graded work cannot be removed", async ({ page }) => {
   const errors = trackPageErrors(page);
   const email = "old.student@test.com";

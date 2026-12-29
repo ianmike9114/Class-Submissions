@@ -2730,7 +2730,7 @@ el("sign-out").addEventListener("click", signOutUser);
 // while the student has unsaved photos, typed code/link, or a quiz on screen
 // (then a toast asks them to refresh after submitting). A sessionStorage marker
 // stops a reload loop if a cached shell keeps serving the old version.
-const APP_VERSION = 18;
+const APP_VERSION = 19;
 let versionToastShown = false;
 
 function hasTypedWork() {
@@ -2910,6 +2910,8 @@ function showConnectionError(err) {
   retry.addEventListener("click", () => { retry.disabled = true; firstLoad().catch(showConnectionError); });
   banner.appendChild(retry);
   console.error("Initial load failed:", err);
+  // js/error-report.js records it in the Error inbox.
+  window.dispatchEvent(new CustomEvent("lms:load-error", { detail: err }));
 }
 
 // First dashboard load: a stalled read (weak signal) shows the retry card after

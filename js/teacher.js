@@ -6618,6 +6618,8 @@ function showConnectionError(err) {
   }
   banner.textContent = friendly + debugSuffix(err);
   console.error("Initial load failed:", err);
+  // js/error-report.js records it in the Error inbox.
+  window.dispatchEvent(new CustomEvent("lms:load-error", { detail: err }));
 }
 
 // Add ?debug=1 to the dashboard URL to read the raw Firestore error (code +
