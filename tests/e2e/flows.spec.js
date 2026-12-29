@@ -5,7 +5,7 @@
 // localhost). Sign-in uses the Auth emulator's fake Google tokens.
 
 import { test, expect } from "@playwright/test";
-import { doc, setDoc, updateDoc, getDoc } from "firebase/firestore";
+import { doc, setDoc, updateDoc, getDoc, collection, getDocs } from "firebase/firestore";
 import { testEnvironment, seedTeacher, resetData, blockProduction, trackPageErrors, signIn, allowSuperAdminInRules, addSuperAdmin } from "./helpers.js";
 
 const TEACHER = "teacher.one@test.com";
@@ -769,7 +769,7 @@ test("a caught load failure on student.html reaches the super admin's Error inbo
     const source = await response.text();
     const start = "async function loadEverything() {";
     expect(source).toContain(start);
-    await route.fulfill({ response, body: source.replace(start, `${start} throw Object.assign(new Error("E2E load quota"), { code: "resource-exhausted" });`) });
+    await route.fulfill({ response, body: source.replace(start, `${start} if (!window.e2eFixed) throw Object.assign(new Error("E2E load quota"), { code: "resource-exhausted" });`) });
   }));
   await student.p.waitForURL(/student\.html/);
   await expect(student.p.locator("#conn-error")).toContainText("The system is very busy right now.");
@@ -777,6 +777,10 @@ test("a caught load failure on student.html reaches the super admin's Error inbo
   await student.p.locator("#conn-error button").click();
   await expect(student.p.locator("#conn-error button")).toBeEnabled();
   await expect.poll(() => student.p.evaluate(() => localStorage.getItem("lms.loadErrors"))).toBe("[]");
+  // Once the cause is gone, Try again loads and removes the card.
+  await student.p.evaluate(() => { window.e2eFixed = true; });
+  await student.p.locator("#conn-error button").click();
+  await expect(student.p.locator("#conn-error")).toHaveCount(0);
   await student.ctx.close();
 
   await allowSuperAdminInRules(SUPER);
@@ -790,6 +794,113 @@ test("a caught load failure on student.html reaches the super admin's Error inbo
   await expect(row).toContainText("Dashboard load failed [resource-exhausted]: E2E load quota");
   await expect(row).toContainText(STUDENT);
   await admin.ctx.close();
+});
+
+test("a caught load failure on teacher.html reaches the super admin's Error inbox", async ({ browser }) => {
+  // Service workers blocked so the route below really serves teacher.js.
+  const open = async (email, name, prepare) => {
+    const ctx = await browser.newContext({ serviceWorkers: "block" });
+    const p = await ctx.newPage();
+    await blockProduction(p);
+    await prepare?.(p);
+    await signIn(p, email, name);
+    return { ctx, p };
+  };
+
+  const teacher = await open(TEACHER, "Teacher One", (p) => p.route("**/js/teacher.js*", async (route) => {
+    const response = await route.fetch();
+    const source = await response.text();
+    const start = "async function loadSubjects() {";
+    expect(source).toContain(start);
+    await route.fulfill({ response, body: source.replace(start, `${start} throw Object.assign(new Error("E2E teacher quota"), { code: "resource-exhausted" });`) });
+  }));
+  await teacher.p.waitForURL(/teacher\.html/);
+  await expect(teacher.p.locator("#conn-error")).toContainText("The system is very busy right now.");
+  await expect.poll(() => teacher.p.evaluate(() => localStorage.getItem("lms.loadErrors"))).toBe("[]");
+  await teacher.ctx.close();
+
+  await allowSuperAdminInRules(SUPER);
+  const admin = await open(SUPER, "Admin Fake", (p) => addSuperAdmin(p, SUPER));
+  await admin.p.waitForURL(/teacher\.html/);
+  await expect(admin.p.locator("#role-badge")).toHaveText(/Admin/);
+  await admin.p.locator("#toggle-settings").click();
+  await admin.p.locator("#error-inbox > summary").click();
+  const row = admin.p.locator(".error-row", { hasText: "E2E teacher quota" });
+  await expect(row).toHaveCount(1);
+  await expect(row).toContainText("Dashboard load failed [resource-exhausted]: E2E teacher quota");
+  await expect(row).toContainText(TEACHER);
+  await admin.ctx.close();
+});
+
+test("a load failure queued while the database is unreachable is sent late, once, and only for its own user", async ({ browser }) => {
+  const OTHER = "other.student@test.com";
+  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  const p = await ctx.newPage();
+  await blockProduction(p);
+  let databaseDown = false;
+  await p.route("http://127.0.0.1:8080/**", (route) => (databaseDown ? route.abort() : route.continue()));
+
+  const env = await testEnvironment();
+  const inbox = async (text) => {
+    let found = [];
+    await env.withSecurityRulesDisabled(async (c) => {
+      const snap = await getDocs(collection(c.firestore(), "clientErrors"));
+      found = snap.docs.map((d) => d.data()).filter((d) => d.message.includes(text));
+    });
+    return found;
+  };
+  const queue = () => p.evaluate(() => JSON.parse(localStorage.getItem("lms.loadErrors") || "[]"));
+  const failWhileDown = async (text) => {
+    databaseDown = true;
+    await p.evaluate((text) => window.dispatchEvent(new CustomEvent("lms:load-error", { detail: Object.assign(new Error(text), { code: "unavailable" }) })), text);
+    await expect.poll(async () => (await queue()).length).toBe(1);
+    await p.waitForTimeout(3000);
+    expect(await inbox(text)).toEqual([]);
+    expect(await queue()).toHaveLength(1);
+    await p.goto("about:blank"); // drops the write still pending in this page
+    databaseDown = false;
+  };
+  const ready = async () => {
+    await p.waitForURL(/student\.html/);
+    await expect(p.locator("#sign-out")).toBeVisible();
+  };
+
+  await signIn(p, STUDENT, "Juan Dela Cruz");
+  await ready();
+
+  await failWhileDown("E2E queued first");
+  await p.goto("/student.html?emu=1");
+  await ready();
+  await expect.poll(async () => (await inbox("E2E queued first")).length).toBe(1);
+  expect((await inbox("E2E queued first"))[0].message).toContain("sent late): E2E queued first");
+  await expect.poll(queue).toEqual([]);
+  await p.reload();
+  await ready();
+  await p.waitForTimeout(3000);
+  expect(await inbox("E2E queued first")).toHaveLength(1);
+
+  await failWhileDown("E2E queued third");
+  await p.route("**/js/error-report.js*", (route) => route.abort()); // no flush while we sign out
+  await p.goto("/student.html?emu=1");
+  await ready();
+  await p.locator("#sign-out").click();
+  await p.waitForURL(/index\.html|\/$/);
+  await p.unroute("**/js/error-report.js*");
+  await signIn(p, OTHER, "Other Student");
+  await ready();
+  await p.reload();
+  await ready();
+  await p.waitForTimeout(3000);
+  expect(await inbox("E2E queued third")).toEqual([]);
+  expect(await queue()).toHaveLength(1);
+
+  await p.locator("#sign-out").click();
+  await p.waitForURL(/index\.html|\/$/);
+  await signIn(p, STUDENT, "Juan Dela Cruz");
+  await ready();
+  await expect.poll(async () => (await inbox("E2E queued third")).length).toBe(1);
+  expect((await inbox("E2E queued third"))[0]).toMatchObject({ email: STUDENT });
+  await ctx.close();
 });
 
 test("old random-id enrollment and a slow phone clock: submit, quiz, and graded work cannot be removed", async ({ page }) => {

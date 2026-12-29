@@ -51,7 +51,8 @@ export function classifyFirestore(status, body) {
   try { code = JSON.parse(body)?.error?.status; } catch { /* not JSON */ }
   if (status === 429 || code === "RESOURCE_EXHAUSTED") return { ok: false, detail: "daily free limit reached or too many requests" };
   if (status === 403 && code === "PERMISSION_DENIED") return { ok: true, detail: "answers, and refuses signed-out reads" };
-  if (status === 200 || status === 404) return { ok: false, detail: "rules may be open, check now" };
+  // Issues and Actions logs here are public: keep this wording neutral.
+  if (status === 200 || status === 404) return { ok: false, detail: `unexpected answer (HTTP ${status}), see the monitoring notes` };
   return { ok: false, detail: `not answering (HTTP ${status})` };
 }
 

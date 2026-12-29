@@ -11,7 +11,10 @@ Runs every 15 minutes on GitHub Actions, from `main` only. Read-only, signed out
 | LMS site | HTTP 200 and "Class Submissions" | page answered HTTP n / words missing / could not connect |
 | Graduate tracer site | HTTP 200 and "Graduate Tracer System" | same |
 | Attendance site | HTTP 200 and "Attendance" | same |
-| LMS database (one Firestore GET) | HTTP 403 `PERMISSION_DENIED` | 429: daily free limit or too many requests; 200 or 404: rules may be open; other: not answering |
+| LMS database (one Firestore GET) | HTTP 403 `PERMISSION_DENIED` | 429: daily free limit or too many requests; 200 or 404: unexpected answer; other: not answering |
+
+A signed-out read should be refused. If the database check reports an unexpected answer (HTTP 200
+or 404), check the rules that are deployed in the Firebase console.
 
 Each check gets 3 attempts, 20 s apart, 15 s timeout each.
 

@@ -35,9 +35,9 @@ describe("checks", () => {
       expect(r).toEqual({ ok: false, detail: "daily free limit reached or too many requests" });
     }
   });
-  it("database: an answered read means the rules may be open", () => {
+  it("database: an answered signed-out read is unexpected, worded neutrally (issues are public)", () => {
     for (const status of [200, 404]) {
-      expect(classifyFirestore(status, "{}")).toEqual({ ok: false, detail: "rules may be open, check now" });
+      expect(classifyFirestore(status, "{}")).toEqual({ ok: false, detail: `unexpected answer (HTTP ${status}), see the monitoring notes` });
     }
   });
   it("database: anything else is not answering", () => {
