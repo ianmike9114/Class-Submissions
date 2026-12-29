@@ -82,7 +82,12 @@ if (isMain(import.meta.url)) {
     process.exit(1);
   }
   const { splitBow } = await import("./split-bow.mjs");
-  const stop = await startHelper({ jobsDir: join(process.env.LMS_HELPER_DIR, "jobs"), handlers: { splitBow: splitBow() } });
+  const { makeItem, sendItem } = await import("./item-job.mjs");
+  const stop = await startHelper({
+    jobsDir: join(process.env.LMS_HELPER_DIR, "jobs"),
+    handlers: { splitBow: splitBow(), makeItem: makeItem() },
+    senders: { makeItem: sendItem() },
+  });
   for (const signal of ["SIGINT", "SIGTERM"]) {
     process.on(signal, () => { stop(); release(); process.exit(0); });
   }

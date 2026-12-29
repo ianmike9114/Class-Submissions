@@ -4,6 +4,7 @@
   "studentPath": "DepEd-AI-System/Term {term} - {sy}/{class}/{folder}",
   "privatePath": "DepEd-AI-System-Private/Answer Keys/Term {term} - {sy}/{class}/{folder}",
   "_privateNote": "Answer keys live OUTSIDE the DepEd-AI-System tree on purpose: a class folder shared with students would expose anything inside it.",
+  "jobPath": "DepEd-AI-System-Private/Jobs/{job}",
   "classFolders": [
     "Grade 10 - Orchid - CSS",
     "Grade 12 - Aristotle -  E-Tech",
