@@ -201,3 +201,21 @@ describe("folders and the lock", () => {
     expect(existsSync(join(dir, "helper.lock"))).toBe(false);
   });
 });
+
+describe("from a Word file to the plan", () => {
+  it("keeps every topic of the file", async () => {
+    const { readBow } = await import("../../js/bow-reader.js");
+    const { mergeRows, emptyPlan } = await import("../../js/lesson-plan.js");
+    const { docxFile, table } = await import("../fixtures/make-docx.mjs");
+    const { text } = await readBow(docxFile(table([
+      ["Week", "Topic", "Days"], ["1", "Imaginary sorting", "1"], ["2", "Imaginary searching", "1"],
+    ])));
+    const answer = { weeks: ["sorting", "searching"].map((w, i) => (
+      { week: i + 1, days: [{ day: 1, topic: `Imaginary ${w}`, competency: "", unread: false }] })) };
+    await seedJob({ params: { text, fileName: "sample.docx" } });
+    expect(await run({ handlers: { splitBow: splitBow(fakeClaude({ ok: true, data: answer })) } })).toBe("ready");
+    const plan = emptyPlan({ ownerEmail: OWNER, sectionId: "sec1" });
+    const { days } = mergeRows(plan, (await data()).preview.rows, []).plan;
+    expect(days.map((d) => d.topic)).toEqual(["Imaginary sorting", "Imaginary searching"]);
+  });
+});

@@ -146,3 +146,7 @@ combined review table. Nothing is published until ian says OK. His corrections a
 
 `post-material.mjs --plan-day "Week N Day M"` (or a day id) sets `planDay` on the post. It reads `lessonPlans/{section}`
 first and posts nothing when there is no plan or no such day. See `lesson-planner.md`.
+
+## Laptop helper
+`tools/lms-helper/` does the Lesson Planner jobs (today: the BOW day split). It reuses `admin.mjs` and the owner
+lock. Setup: `tools/lms-helper/README.md`; job rules: `lesson-planner.md`.

@@ -49,3 +49,15 @@ in the same write as `approved` to `sending`.
 
 Deploy the rules first (`firebase deploy --only firestore:rules`; they only add collections), then merge. To undo,
 revert the merge; no other data depends on the plan and the rules can stay.
+
+## Upload BOW and the laptop helper (run 2b)
+- The browser reads the `.docx` itself (`js/bow-reader.js`) and sends only its text in an `agentJobs` job. The
+  file is never uploaded. That text goes to Claude through the laptop; the screen says so before sending.
+- `tools/lms-helper/` claims the job, runs Claude with no tools and no keys, and **checks the answer against
+  the file**. That check, not the prompt, is the protection: invented weeks are refused and words that are not
+  in the file are blanked and marked "Could not read this from the file".
+- Nothing is saved to a plan by the helper. ian checks the rows; saving the plan and finishing the job are one
+  transaction, so a split cannot be saved twice.
+- The Add plan screen listens only while it is open. Typed rows work without the laptop.
+- "Offline" means no `agentStatus` write for over 11 minutes (the helper writes every 5).
+- Setup and limits: `tools/lms-helper/README.md`.
