@@ -19,7 +19,7 @@ import { toEmbedUrl, toPrintUrl, openInChromeButton, wireOpenInChromeButtons, ex
 import { loadWorkbook, readExamScores, pickBestSheet } from "./class-record.js?v=2";
 import { runCode } from "./runner.js?v=1";
 import { loadBank, weeksOf, toAssignmentFields } from "./activity-bank.js?v=1";
-import { sortTopics, applyTopicOp, byFirstPost } from "./topic-order.js?v=1";
+import { sortTopics, applyTopicOp, byFirstPost, parseTopic } from "./topic-order.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
 import { setScreenshotBlock } from "./app-bridge.js?v=4";
@@ -2589,6 +2589,7 @@ function closePlanner() {
   planner?.destroy();
   planner = null;
   state.plan = null;
+  refreshPlanDaySelects();
   el("planner-card").classList.add("hidden");
 }
 async function openPlanner(sectionId) {
@@ -2602,7 +2603,7 @@ async function openPlanner(sectionId) {
       ownerEmail: ADMIN_EMAIL, sectionId, term: state.subjectTerm, schoolYear: state.subjectYear,
       posts: state.sectionPosts?.sectionId === sectionId ? state.sectionPosts.posts : null,
       openPost: openAssignment,
-      onPlan: (plan) => { state.plan = plan; },
+      onPlan: (plan) => { state.plan = plan; refreshPlanDaySelects(); },
     });
   } catch (err) {
     console.error(err);
@@ -2689,6 +2690,35 @@ function topicOptionsHtml(current) {
   return `<option value="">— No topic (General) —</option>` +
     names.map((t) => `<option value="${escAttr(t)}"${t === cur ? " selected" : ""}>${escAttr(t)}</option>`).join("");
 }
+// ---------- "Plan day" on the post forms ----------
+// Shown only when the class has a lesson plan, which only the owner's own view
+// loads. "" means match by topic. A day that is gone stays listed, so an edit
+// never loses the link by itself.
+function fillPlanDaySelect(prefix, current) {
+  const days = state.plan?.days || [];
+  const select = el(`${prefix}-plan-day`);
+  el(`${prefix}-plan-day-wrap`).classList.toggle("hidden", !days.length);
+  const options = [...days].sort((a, b) => a.week - b.week || a.day - b.day)
+    .map((d) => [d.id, `Week ${d.week} Day ${d.day}: ${d.topic}`]);
+  if (current && !days.some((d) => d.id === current)) options.push([current, "Linked day (not in the plan)"]);
+  select.innerHTML = '<option value="">Match by topic (automatic)</option>'
+    + options.map(([value, text]) => `<option value="${escAttr(value)}">${escAttr(text)}</option>`).join("");
+  select.value = current || "";
+}
+function refreshPlanDaySelects() {
+  for (const prefix of ["assignment", "edit-assignment"]) fillPlanDaySelect(prefix, el(`${prefix}-plan-day`).value);
+}
+let planDayPicked = false; // the teacher chose a day on the create form
+el("assignment-plan-day").addEventListener("change", () => { planDayPicked = true; });
+function matchPlanDay() {
+  if (planDayPicked || !state.plan) return;
+  const topic = parseTopic(el("assignment-lesson").value);
+  const day = topic && state.plan.days.find((d) => d.week === topic.week && d.day === topic.day);
+  el("assignment-plan-day").value = day ? day.id : "";
+}
+el("assignment-lesson").addEventListener("change", matchPlanDay);
+let editPlanDayWas = ""; // the post's saved link, to write planDay only when it changed
+
 function refreshLessonSelects() {
   const c = el("assignment-lesson"); if (c) c.innerHTML = topicOptionsHtml(c.value);
   const e = el("edit-assignment-lesson"); if (e) e.innerHTML = topicOptionsHtml(e.value);
@@ -3845,6 +3875,8 @@ function resetCreateType() {
   el("bank-week").disabled = el("bank-activity").disabled = el("bank-use").disabled = true;
   el("bank-competency").textContent = "";
   el("bank-picker").open = false;
+  planDayPicked = false;
+  fillPlanDaySelect("assignment", "");
   form.classList.add("hidden");
   el("create-type-choice").classList.remove("hidden");
 }
@@ -3922,6 +3954,7 @@ el("add-assignment-form").addEventListener("submit", async (e) => {
     createdAt: Date.now(),
     ownerEmail: state.viewAsEmail,
   };
+  if (state.plan && el("assignment-plan-day").value) base.planDay = el("assignment-plan-day").value;
   // A material stores only the fields above; graded fields are omitted, which
   // is what makes every submission/gradebook path skip it automatically.
   const payload = type === "material" ? base : {
@@ -4101,6 +4134,8 @@ async function openAssignment(assignmentId) {
   el("assignment-view-title").textContent = data.title;
   el("edit-assignment-title").value = data.title || "";
   el("edit-assignment-lesson").innerHTML = topicOptionsHtml(data.lesson || "");
+  editPlanDayWas = data.planDay || "";
+  fillPlanDaySelect("edit-assignment", editPlanDayWas);
   el("edit-assignment-instructions").value = data.instructions || "";
   el("edit-assignment-instructions-link").value = data.instructionsLink || "";
   el("edit-assignment-allow-download").checked = data.allowDownload !== false; // missing = allowed
@@ -4192,6 +4227,9 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
     payload.quiz = quizData.quiz;
     payload.totalPoints = quizData.totalPoints;
   }
+  const planDay = el("edit-assignment-plan-day").value;
+  const planDayChanged = !!state.plan && planDay !== editPlanDayWas;
+  if (planDayChanged) payload.planDay = planDay || deleteField();
   const submitBtn = e.target.querySelector('button[type="submit"]');
   const done = await runGuarded(submitBtn, "Couldn't save the changes. Please try again.", async () => {
     const ref = doc(db, "assignments", assignmentId);
@@ -4213,6 +4251,7 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
   const cached = state.sectionPosts?.posts.find((p) => p.id === assignmentId);
   if (cached) {
     Object.assign(cached, { title: payload.title, lesson: payload.lesson, dueDate: payload.dueDate ?? cached.dueDate });
+    if (planDayChanged) cached.planDay = planDay;
     planner?.setPosts(state.sectionPosts.posts);
   }
 });

@@ -5,16 +5,28 @@ import { FieldValue } from "firebase-admin/firestore";
 import { keyFileIds, keyItems, loadKeyFile, postLeak, saveKey } from "./answer-key.mjs";
 import { db, assertOwned, OWNER_EMAIL, parseArgs, isMain } from "./admin.mjs";
 import { touchSection } from "./touch.mjs";
+import { parseTopic } from "../../js/topic-order.js";
 
 const COMPONENTS = ["written", "performance"];
 const FILE_TYPES = ["document", "code", "image", "video"];
 const addTopic = (section, topic) => db.collection("sections").doc(section).update({ topics: FieldValue.arrayUnion(topic) });
 
+// The day card a post belongs to: its id, or "Week N Day M".
+async function findPlanDay(section, wanted) {
+  const snap = await db.collection("lessonPlans").doc(section).get();
+  if (!snap.exists) throw new Error(`Section ${section} has no lesson plan yet. Nothing was posted.`);
+  const plan = assertOwned(snap.data(), `lesson plan ${section}`);
+  const named = parseTopic(wanted);
+  const day = (plan.days || []).find((d) => d.id === wanted || (named && d.week === named.week && d.day === named.day));
+  if (!day) throw new Error(`"${wanted}" is not in the lesson plan. Nothing was posted.`);
+  return day;
+}
+
 export async function postMaterial({
   section, title, link, lesson = "", instructions = "", allowDownload = false, protectFile = false,
   kind = "material", points, component = "written", due = "", fileTypes = "document",
   rubricLink = "", uploadLink = "", dryRun = false,
-  answerKey = "", noAnswerKey = false, saveKeyImpl = saveKey, addTopicImpl = addTopic,
+  answerKey = "", noAnswerKey = false, saveKeyImpl = saveKey, addTopicImpl = addTopic, planDay = "",
 }) {
   if (!section || !title || !link) throw new Error("--section, --title and --link are required.");
   if (kind !== "material" && kind !== "assignment") throw new Error("--kind must be material or assignment.");
@@ -63,7 +75,13 @@ export async function postMaterial({
   if (leak) throw new Error(`Refusing to post: ${leak}. Students must not get the answer key.`);
   const keyCount = key ? keyItems(key).length : null;
   const newTopic = base.lesson && !(sec.topics || []).includes(base.lesson) ? base.lesson : "";
-  if (dryRun) return { dryRun: true, payload, keyCount, newTopic };
+  let planDayLabel = "";
+  if (planDay) {
+    const day = await findPlanDay(section, String(planDay).trim());
+    payload.planDay = day.id;
+    planDayLabel = `Week ${day.week} Day ${day.day}`;
+  }
+  if (dryRun) return { dryRun: true, payload, keyCount, newTopic, planDayLabel };
   const ref = await db.collection("assignments").add(payload);
   let keyError = null;
   if (key) { try { saveKeyImpl(ref.id, key, { title: payload.title }); } catch (e) { keyError = e; } }
@@ -77,7 +95,7 @@ export async function postMaterial({
     ].filter(Boolean);
     throw new Error(`The ${kind} WAS posted (doc id ${ref.id}). Do NOT post it again.\n${failed.join("\n")}`);
   }
-  return { id: ref.id, payload, keyCount, newTopic };
+  return { id: ref.id, payload, keyCount, newTopic, planDayLabel };
 }
 
 if (isMain(import.meta.url)) {
@@ -90,9 +108,10 @@ if (isMain(import.meta.url)) {
       kind: a.kind ? String(a.kind) : "material", points: a.points, component: a.component ? String(a.component) : "written",
       due: str(a.due), fileTypes: a["file-types"] ? String(a["file-types"]) : "document",
       rubricLink: str(a["rubric-link"]), uploadLink: str(a["upload-link"]), dryRun: !!a["dry-run"],
-      answerKey: str(a["answer-key"]), noAnswerKey: !!a["no-answer-key"],
+      answerKey: str(a["answer-key"]), noAnswerKey: !!a["no-answer-key"], planDay: str(a["plan-day"]),
     });
     console.log(r.dryRun ? "DRY RUN (nothing written):\n" + JSON.stringify(r.payload, null, 2) : `Posted ${r.payload.type}. Doc id: ${r.id}`);
+    if (r.planDayLabel) console.log(`Plan day: ${r.planDayLabel}.`);
     if (r.newTopic) console.log(`Topic: ${r.dryRun ? "would add" : "added"} "${r.newTopic}" to the section's list.`);
     if (r.keyCount) console.log(`Answer key: ${r.dryRun ? "will be saved" : "saved"} privately, ${r.keyCount} items, not posted.`);
     else if (r.payload.type === "assignment") console.log("Answer key: none for this assignment.");

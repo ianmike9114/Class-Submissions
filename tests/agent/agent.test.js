@@ -122,6 +122,40 @@ describe("post-material: the section's topic list", () => {
   });
 });
 
+describe("post-material: --plan-day", () => {
+  const args = (over = {}) => ({ section: "sec1", title: "Planned", link: "https://drive.google.com/p", ...over });
+  const days = [{ id: "day000000001", week: 1, day: 3, topic: "Sample", competency: "", date: "", taught: false }];
+  const count = async () => (await db.collection("assignments").get()).size;
+  beforeEach(() => db.collection("lessonPlans").doc("sec1").set({ ownerEmail: OWNER, sectionId: "sec1", term: "2", days }));
+
+  it.each(["day000000001", "Week 1 Day 3", "week 01 day 3"])("links the post for %s", async (planDay) => {
+    const r = await post.postMaterial(args({ planDay }));
+    expect(r.planDayLabel).toBe("Week 1 Day 3");
+    expect((await db.collection("assignments").doc(r.id).get()).data().planDay).toBe("day000000001");
+  });
+  it("a dry run names the day and writes nothing", async () => {
+    const before = await count();
+    const r = await post.postMaterial(args({ planDay: "Week 1 Day 3", dryRun: true }));
+    expect([r.planDayLabel, r.payload.planDay, await count()]).toEqual(["Week 1 Day 3", "day000000001", before]);
+  });
+  it("without the flag the payload has no planDay", async () => {
+    const r = await post.postMaterial(args({ dryRun: true }));
+    expect("planDay" in r.payload).toBe(false);
+    expect(r.planDayLabel).toBe("");
+  });
+  it("posts nothing for an unknown day, a missing plan or another teacher's plan or section", async () => {
+    const before = await count();
+    await expect(post.postMaterial(args({ planDay: "Week 9 Day 1" }))).rejects.toThrow(/not in the lesson plan/);
+    await expect(post.postMaterial(args({ planDay: "Week 1" }))).rejects.toThrow(/not in the lesson plan/);
+    await expect(post.postMaterial(args({ section: "secX", planDay: "Week 1 Day 3" }))).rejects.toThrow(/not owned/);
+    await db.collection("lessonPlans").doc("sec1").set({ ownerEmail: OTHER, days });
+    await expect(post.postMaterial(args({ planDay: "day000000001" }))).rejects.toThrow(/not owned/);
+    await db.collection("lessonPlans").doc("sec1").delete();
+    await expect(post.postMaterial(args({ planDay: "day000000001" }))).rejects.toThrow(/no lesson plan/);
+    expect(await count()).toBe(before);
+  });
+});
+
 describe("cap", () => {
   it("drops 10 per return, floor 0", () => {
     expect(cap.maxAfterReturns(50, 0)).toBe(50);

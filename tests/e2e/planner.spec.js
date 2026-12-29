@@ -288,3 +288,52 @@ test("typed rows become dated cards, and No class moves them", async ({ browser 
   expect(errors, errors.join(" | ")).toEqual([]);
   await ctx.close();
 });
+
+test("a post can be linked to a day, changed and cleared", async ({ browser }) => {
+  await seedDocs({
+    ...klass("link", "E2E Link"), ...klass("plain", "E2E Plain", TEACHER), ...post("plain", "Note", {}, TEACHER),
+    "sections/link-sec": { subjectId: "link-sub", sectionName: "Sample Section", ownerEmail: OWNER, topics: ["Week 1 Day 3", "Week 2 Day 1"] },
+    "lessonPlans/link-sec": plan("link-sec", { days: [lesson("day103", 1, 3, day(-5)), lesson("day201", 2, 1, day(20))] }),
+  });
+  const { ctx, p, errors } = await open(browser, OWNER);
+  await openClass(p, "E2E Link");
+  await expect(dayCard(p, "day103")).toHaveAttribute("data-status", "behind");
+  await p.locator("#view-section summary", { hasText: "Create" }).click();
+  await p.locator("[data-create-type=material]").click();
+  await expect(p.locator("#assignment-plan-day")).toHaveValue("");
+  await p.fill("#assignment-title", "Linked Note");
+  await p.locator("#assignment-lesson").selectOption("Week 1 Day 3");
+  await expect(p.locator("#assignment-plan-day")).toHaveValue("day103");
+  await p.locator("#create-submit-btn").click();
+  await expect(dayCard(p, "day103")).toHaveAttribute("data-status", "posted");
+  const id = await p.locator("#assignments-list [data-open]").first().getAttribute("data-open");
+  expect((await readDoc(`assignments/${id}`)).planDay).toBe("day103");
+
+  const editDay = async (value) => {
+    await p.locator(`#assignments-list [data-open="${id}"]`).click();
+    await p.locator("#edit-assignment-form").evaluate((f) => { f.closest("details").open = true; });
+    await p.locator("#edit-assignment-plan-day").selectOption(value);
+    await p.locator("#edit-assignment-form button[type=submit]").click();
+    await expect.poll(async () => (await readDoc(`assignments/${id}`)).planDay ?? "").toBe(value);
+    await p.locator("#back-to-section").click();
+  };
+  await editDay("day201");
+  await expect(dayCard(p, "day201")).toHaveAttribute("data-status", "posted");
+  await editDay("");
+  await expect(dayCard(p, "day201")).toHaveAttribute("data-status", "notmade");
+  expect("planDay" in (await readDoc(`assignments/${id}`))).toBe(false);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+
+  const teacher = await open(browser, TEACHER);
+  await openClass(teacher.p, "E2E Plain");
+  await teacher.p.locator("#view-section summary", { hasText: "Create" }).click();
+  await teacher.p.locator("[data-create-type=material]").click();
+  await expect(teacher.p.locator("#assignment-plan-day")).toBeHidden();
+  await teacher.p.fill("#assignment-title", "Theirs");
+  await teacher.p.locator("#create-submit-btn").click();
+  await expect(teacher.p.locator("#assignments-list .assign-row")).toHaveCount(2);
+  const ids = await teacher.p.locator("#assignments-list [data-open]").evaluateAll((all) => all.map((n) => n.dataset.open));
+  for (const one of ids) expect("planDay" in (await readDoc(`assignments/${one}`))).toBe(false);
+  await teacher.ctx.close();
+});
