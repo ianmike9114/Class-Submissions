@@ -5,9 +5,14 @@ import { join } from "node:path";
 import { answerKeyPath, loadKey } from "./answer-key.mjs";
 import { db, assertOwned, OWNER_EMAIL, parseArgs, isMain } from "./admin.mjs";
 import { maxAfterReturns } from "./cap.mjs";
-import { FLAG_TEXT, findFlags, photoHash } from "./copy-check.mjs";
+import { FLAG_TEXT, contentHash, findFlags, photoHash } from "./copy-check.mjs";
 
 const MAX_BYTES = 10 * 1024 * 1024;
+
+const safeId = (id) => {
+  if (!/^[\w-]+$/.test(id)) throw new Error("That id cannot be used as a folder name.");
+  return id;
+};
 
 export function driveId(url) {
   const m = String(url || "").match(/\/d\/([\w-]{10,})/) || String(url || "").match(/[?&]id=([\w-]{10,})/);
@@ -60,6 +65,7 @@ function earlierPulls(out, assignment) {
 
 export async function pullSubs({ assignment, out, fetchImpl = fetch, compareGraded = false }) {
   if (!assignment || !out) throw new Error("--assignment and --out are required.");
+  safeId(assignment);
   const aSnap = await db.collection("assignments").doc(assignment).get();
   if (!aSnap.exists) throw new Error(`Assignment ${assignment} not found.`);
   const a = assertOwned(aSnap.data(), `assignment ${assignment}`);
@@ -99,7 +105,7 @@ export async function pullSubs({ assignment, out, fetchImpl = fetch, compareGrad
   const metas = [];
   for (const d of snap.docs) {
     const s = assertOwned(d.data(), `submission ${d.id}`);
-    const dir = join(out, d.id);
+    const dir = join(out, safeId(d.id));
     mkdirSync(dir, { recursive: true });
     const photos = [];
     const hashes = [];
@@ -115,7 +121,7 @@ export async function pullSubs({ assignment, out, fetchImpl = fetch, compareGrad
       submissionId: d.id, assignmentId: assignment, studentUID: s.studentUID, studentName: s.studentName || "", sectionId: a.sectionId,
       link: s.link || "", hasCode: !!s.code, returnCount: Number(s.returnCount) || 0,
       cap: maxAfterReturns(a.totalPoints, s.returnCount), totalPoints: a.totalPoints ?? null,
-      submittedAt: s.submittedAt || null, photos, photoHashes: hashes,
+      submittedAt: s.submittedAt || null, contentHash: contentHash(s), photos, photoHashes: hashes,
     };
     if (s.code) writeFileSync(join(dir, "code.txt"), String(s.code));
     if (s.link) {
@@ -136,7 +142,7 @@ export async function pullSubs({ assignment, out, fetchImpl = fetch, compareGrad
   writeFileSync(join(out, "flags.json"), JSON.stringify({
     assignmentId: assignment, documentsRead, comparedGraded: compareGraded,
     photos: Object.fromEntries(metas.map((m) => [m.submissionId, m.photos.length])),
-    versions: Object.fromEntries(metas.map((m) => [m.submissionId, { submittedAt: m.submittedAt, returnCount: m.returnCount }])), flags,
+    versions: Object.fromEntries(metas.map((m) => [m.submissionId, { submittedAt: m.submittedAt, returnCount: m.returnCount, contentHash: m.contentHash }])), flags,
   }, null, 2));
   return { count: results.length, results, flags, documentsRead, answerKey };
 }

@@ -192,6 +192,29 @@ describe("subs-pull", () => {
     expect(readFileSync(join(out, "s1", "work.txt"), "utf8")).toBe("hello work");
     expect(JSON.parse(readFileSync(join(out, "s2", "meta.json"), "utf8")).fetchError).toMatch(/HTML/);
   });
+  it("fingerprints the work: same work same hash, any change a new one", async () => {
+    const png = "data:image/png;base64," + Buffer.from("p1").toString("base64");
+    await sub("s1", { code: "a", demoLink: "d", photoPages: [png] });
+    const hash = async () => {
+      const out = tmp();
+      await pull.pullSubs({ assignment: "as1", out, fetchImpl: async () => new Response("", { status: 404 }) });
+      const h = JSON.parse(readFileSync(join(out, "s1", "meta.json"), "utf8")).contentHash;
+      expect(JSON.parse(readFileSync(join(out, "flags.json"), "utf8")).versions.s1.contentHash).toBe(h);
+      return h;
+    };
+    const first = await hash();
+    expect(await hash()).toBe(first);
+    const seen = new Set([first]);
+    for (const patch of [{ code: "b" }, { demoLink: "e" }, { photoPages: ["data:image/png;base64," + Buffer.from("p2").toString("base64")] }]) {
+      await db.collection("submissions").doc("s1").update(patch);
+      seen.add(await hash());
+    }
+    expect(seen.size).toBe(4);
+  });
+  it("refuses an id that would leave the folder", async () => {
+    await sub("bad id");
+    await expect(pull.pullSubs({ assignment: "as1", out: tmp() })).rejects.toThrow(/folder name/);
+  });
   it("refuses an assignment owned by someone else", async () => {
     await db.collection("assignments").doc("asX").set({ sectionId: "secX", title: "x", totalPoints: 10, ownerEmail: OTHER });
     await expect(pull.pullSubs({ assignment: "asX", out: tmp() })).rejects.toThrow(/not owned/);
@@ -630,7 +653,7 @@ describe("answer key: post and pull", () => {
     const info = readFileSync(join(out, "assignment.json"), "utf8");
     expect(JSON.parse(info).answerKey).toEqual(r.answerKey);
     expect(info).not.toContain("private sentence");
-    expect(JSON.parse(readFileSync(join(out, "flags.json"), "utf8")).versions).toEqual({ s1: { submittedAt: 1, returnCount: 1 } });
+    expect(JSON.parse(readFileSync(join(out, "flags.json"), "utf8")).versions).toEqual({ s1: { submittedAt: 1, returnCount: 1, contentHash: expect.any(String) } });
   });
 });
 

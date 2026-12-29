@@ -25,6 +25,7 @@ Without a key, scripts talk only to the emulator when `FIRESTORE_EMULATOR_HOST` 
 
 ```
 node tools/lms-agent/lms-list.mjs [--section <sectionId>]
+node tools/lms-agent/pending.mjs [--json] [--section "<name or id>"]   # read-only pending counts per assignment
 node tools/lms-agent/answer-key.mjs --from-content <module-content.js> --out <key.json> | --check <key.json> | --save <key.json> --assignment <id>
 node tools/lms-agent/post-material.mjs --section <id> --title "Module 1" --link "<url>" [--kind assignment|material] [--points 50] [--component written|performance] [--due 2026-11-20] [--file-types document|image|code|video] [--rubric-link "<url>"] [--lesson "..."] [--plan-day "Week N Day M"] [--instructions "..."] [--allow-download] [--protect-file] [--answer-key <key.json> | --no-answer-key] [--dry-run]
 #   --kind assignment needs one of the two answer-key flags.
