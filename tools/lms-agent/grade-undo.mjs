@@ -1,54 +1,50 @@
-// Revert a grade-publish run from its audit log, only where the doc still holds what the run wrote.
-import { readFileSync } from "node:fs";
+// Revert a grade-publish run from its record, only where the doc still holds what the run wrote.
+import { existsSync } from "node:fs";
 import { db, assertOwned, FieldValue, parseArgs, isMain } from "./admin.mjs";
+import { matchesLine, readLines, sameData } from "./journal.mjs";
 import { touchStudentSubs } from "./touch.mjs";
 
-const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
-
-export async function undoRun({ audit, dryRun = false }) {
-  const lines = readFileSync(audit, "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l));
-  const summary = { restored: [], skipped: [], errors: [] };
-  for (const e of lines) {
-    const ref = db.collection("submissions").doc(e.submissionId);
+// One entry per submission, however many times the run was retried.
+export async function undoRun({ audit, dryRun = false, at = () => {} }) {
+  if (!existsSync(audit)) throw new Error("No such audit file.");
+  const groups = new Map();
+  for (const l of readLines(audit)) groups.set(l.submissionId, [...(groups.get(l.submissionId) || []), l]);
+  const summary = { restored: [], already: [], skipped: [], errors: [] };
+  for (const [submissionId, lines] of groups) {
+    const ref = db.collection("submissions").doc(submissionId);
     try {
       const out = await db.runTransaction(async (tx) => {
         const snap = await tx.get(ref);
         if (!snap.exists) return { skip: "submission no longer exists" };
         const s = snap.data();
-        assertOwned(s, `submission ${e.submissionId}`);
-        if (e.action === "return") {
-          const untouched = s.status === "returned" && s.returnedAt === e.new.returnedAt && same(s.finalGrade, e.new.finalGrade);
-          if (!untouched) return { skip: "edited since the run (student resubmitted or teacher changed it)" };
-          if (!dryRun) {
-            tx.update(ref, {
-              finalGrade: e.previous.finalGrade ?? FieldValue.delete(),
-              status: e.previous.status,
-              returnedAt: e.previous.returnedAt ?? FieldValue.delete(),
-            });
-          }
-          return { ok: true };
+        assertOwned(s, `submission ${submissionId}`);
+        const line = lines.find((l) => matchesLine(s, l));
+        if (!line) {
+          const before = lines.find((l) => s.status === l.previous.status && sameData(s.finalGrade ?? null, l.previous.finalGrade ?? null));
+          return before ? { already: true, line: before } : { skip: "edited since the run (teacher or student changed it)" };
         }
-        const unchanged = s.status === e.new.status && s.publishedAt === e.new.publishedAt && same(s.finalGrade, e.new.finalGrade);
-        if (!unchanged) return { skip: "edited since the run (teacher or student changed it)" };
+        const when = line.action === "return" ? "returnedAt" : "publishedAt";
         if (!dryRun) {
           tx.update(ref, {
-            finalGrade: e.previous.finalGrade ?? FieldValue.delete(),
-            status: e.previous.status,
-            publishedAt: e.previous.publishedAt ?? FieldValue.delete(),
+            finalGrade: line.previous.finalGrade ?? FieldValue.delete(),
+            status: line.previous.status,
+            [when]: line.previous[when] ?? FieldValue.delete(),
           });
         }
-        return { ok: true };
+        return { line };
       });
-      if (out.skip) { summary.skipped.push({ submissionId: e.submissionId, reason: out.skip }); continue; }
-      summary.restored.push({ submissionId: e.submissionId });
-      if (!dryRun && e.action === "return" && e.attemptId) {
-        // Delete only the archive doc this run created (owner-checked first).
-        const attRef = db.collection("submissionAttempts").doc(e.attemptId);
+      if (out.skip) { summary.skipped.push({ submissionId, reason: out.skip }); continue; }
+      (out.already ? summary.already : summary.restored).push({ submissionId });
+      if (dryRun) continue;
+      at("restored", submissionId);
+      // Delete only the archive docs this run created (owner-checked first).
+      for (const l of lines.filter((x) => x.action === "return" && x.attemptId)) {
+        const attRef = db.collection("submissionAttempts").doc(l.attemptId);
         const att = await attRef.get();
-        if (att.exists && att.data().submissionId === e.submissionId) { assertOwned(att.data(), `attempt ${e.attemptId}`); await attRef.delete(); }
+        if (att.exists && att.data().submissionId === submissionId) { assertOwned(att.data(), `attempt ${l.attemptId}`); await attRef.delete(); }
       }
-      if (!dryRun) await touchStudentSubs(e.studentUID, e.sectionId).catch((x) => summary.errors.push({ submissionId: e.submissionId, reason: `marker: ${x.message}` }));
-    } catch (x) { summary.errors.push({ submissionId: e.submissionId, reason: x.message }); }
+      await touchStudentSubs(out.line.studentUID, out.line.sectionId).catch((x) => summary.errors.push({ submissionId, reason: `marker: ${x.message}` }));
+    } catch (x) { summary.errors.push({ submissionId, reason: x.message }); }
   }
   return summary;
 }
@@ -59,7 +55,7 @@ if (isMain(import.meta.url)) {
     if (!a.audit) throw new Error("--audit is required.");
     const r = await undoRun({ audit: a.audit, dryRun: !!a["dry-run"] });
     console.log(a["dry-run"] ? "DRY RUN - nothing written." : "Undo done.");
-    console.log(`Summary: ${r.restored.length} restored, ${r.skipped.length} skipped, ${r.errors.length} errors.`);
+    console.log(`Summary: ${r.restored.length} restored, ${r.already.length} already as before, ${r.skipped.length} skipped, ${r.errors.length} errors.`);
     if (r.skipped.length) console.table(r.skipped);
     if (r.errors.length) console.table(r.errors);
   } catch (x) { console.error(x.message); process.exit(1); }
