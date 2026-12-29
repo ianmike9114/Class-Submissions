@@ -4,6 +4,21 @@ scripts/
 playwright*.config.js
 vitest*.config.js
 
+# internal files: Vercel would serve them to anyone (tests/unit/public-files.test.js)
+.claude/
+.github/
+docs/
+tools/
+LAC-Session-TLE/
+*.md
+firestore.rules
+firebase.json
+.firebaserc
+.gitignore
+.gitattributes
+package.json
+package-lock.json
+_config.yml
 # local student photos and private answer keys
 tools/lms-agent/private/
 tools/lms-agent/out/

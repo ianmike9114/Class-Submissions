@@ -1,6 +1,6 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId, isHttpUrl, enrollmentRef, canRemoveSubmission, clockSkewMs } from "./shared.js?v=5";
-import { guardPage, signOutUser } from "./auth.js?v=10";
+import { guardPage, signOutUser } from "./auth.js?v=12";
 import { isLmsApp, isAndroid, wantsApk, setScreenshotBlock, APP_APK_URL, APK_INSTALL_STEPS_HTML } from "./app-bridge.js?v=4";
 import { startApkDownload } from "./pwa-install.js?v=3";
 import {
@@ -532,7 +532,7 @@ async function loadEverything() {
   const enrollSnap = await getDocs(
     query(collection(db, "enrollments"), where("studentUID", "==", dataUID()), ...ownerScope())
   );
-  const allEnrollments = enrollSnap.docs.map((d) => ({ id: d.id, ...d.data() }));
+  const allEnrollments = enrollSnap.docs.map((d) => ({ ...d.data(), id: d.id }));
 
   // (Archived + non-current-term subjects are hidden below via getHiddenSectionIds — resolved by
   // section rather than the enrollment's cached subjectId so legacy enrollments
@@ -578,7 +578,7 @@ async function loadEverything() {
       waitingBlock.classList.remove("hidden");
       waitingBlock.innerHTML = `<strong>Waiting for teacher approval</strong>` +
         pendingEnrollments.map((en) => `<div class="muted" style="margin-top:0.25rem;">
-          ${en.subjectName} — ${en.sectionName} (Teacher: ${en.teacherName || "—"}). You'll see the class once your teacher approves you.
+          ${esc(en.subjectName)} — ${esc(en.sectionName)} (Teacher: ${esc(en.teacherName || "—")}). You'll see the class once your teacher approves you.
         </div>`).join("");
     } else {
       waitingBlock.classList.add("hidden");
@@ -602,13 +602,13 @@ async function loadEverything() {
             <details class="menu">
               <summary aria-label="Class options" title="Class options">&#8943;</summary>
               <div class="menu-panel">
-                <button type="button" data-edit-my-name="${en.id}" data-raw="${esc(en.studentName)}">Edit my name</button>
-                <button type="button" data-toggle-leave="${en.id}" data-current="${!!en.leaveRequested}">${en.leaveRequested ? "Cancel leave request" : "Request to leave"}</button>
+                <button type="button" data-edit-my-name="${esc(en.id)}" data-raw="${esc(en.studentName)}">Edit my name</button>
+                <button type="button" data-toggle-leave="${esc(en.id)}" data-current="${!!en.leaveRequested}">${en.leaveRequested ? "Cancel leave request" : "Request to leave"}</button>
               </div>
             </details>
           </div>
           <div class="muted class-card-meta">Teacher: ${esc(en.teacherName || "—")}${en.leaveRequested ? ' · <span class="status-pending">leave requested</span>' : ""}</div>
-          <div class="muted class-card-meta">As: <span id="my-name-${en.id}">${esc(displayStudentName(en.studentName))}</span></div>
+          <div class="muted class-card-meta">As: <span id="my-name-${esc(en.id)}">${esc(displayStudentName(en.studentName))}</span></div>
         </div>`).join("")
     : (pendingEnrollments.length
         ? '<p class="muted">Your join request is waiting for teacher approval.</p>'
@@ -620,7 +620,7 @@ async function loadEverything() {
       b.closest("details.menu")?.removeAttribute("open");
       const nameEl = el(`my-name-${enrollmentId}`);
       const current = b.dataset.raw;
-      nameEl.innerHTML = `<input id="edit-my-name-input-${enrollmentId}" value="${esc(current)}" style="width:auto; max-width:100%; display:inline-block; margin-bottom:0;" />`;
+      nameEl.innerHTML = `<input id="edit-my-name-input-${esc(enrollmentId)}" value="${esc(current)}" style="width:auto; max-width:100%; display:inline-block; margin-bottom:0;" />`;
       const input = el(`edit-my-name-input-${enrollmentId}`);
       input.focus();
       input.select();
@@ -856,31 +856,31 @@ async function loadEverything() {
         row.dataset.material = "1"; // screenshot-blocked in the app (syncScreenshotBlock)
         const isDone = doneMaterialIds.has(aDoc.id);
         row.innerHTML = `
-          <strong>${a.title}</strong> <span class="status-ai-drafted">Material</span>
+          <strong>${esc(a.title)}</strong> <span class="status-ai-drafted">Material</span>
           ${isDone ? '<span class="status-published"> ✓ Done</span>' : ""}
           ${isNew ? '<span class="status-pending"> New</span>' : ""}
           ${instructionsText(a) ? `<p class="instructions-text">${esc(instructionsText(a))}</p>` : ""}
           ${materialBlock(a)}
           <div style="margin-top:0.6rem;">
-            <button type="button" class="${isDone ? "secondary" : ""}" data-toggle-done="${aDoc.id}" data-section="${a.sectionId}">
+            <button type="button" class="${isDone ? "secondary" : ""}" data-toggle-done="${esc(aDoc.id)}" data-section="${esc(a.sectionId)}">
               ${isDone ? "Undo" : "Mark as done"}
             </button>
           </div>`;
       } else if (!subDoc) {
         const instructionsFileBlock = materialBlock(a);
-        const uploadFolderBlock = a.uploadFolderLink
-          ? `<div class="muted"><a href="${a.uploadFolderLink}" target="_blank" rel="noopener">Upload here (large files, e.g. video)</a>${openInChromeButton(a.uploadFolderLink)}</div>`
+        const uploadFolderBlock = a.uploadFolderLink && isHttpUrl(a.uploadFolderLink)
+          ? `<div class="muted"><a href="${esc(a.uploadFolderLink)}" target="_blank" rel="noopener">Upload here (large files, e.g. video)</a>${openInChromeButton(a.uploadFolderLink)}</div>`
           : "";
         row.innerHTML = `
-          <strong>${a.title}</strong> <span class="muted">due ${a.dueDate || "no date"}</span>
+          <strong>${esc(a.title)}</strong> <span class="muted">due ${esc(a.dueDate || "no date")}</span>
           ${isNew ? '<span class="status-pending"> New</span>' : ""}
           ${instructionsText(a) ? `<p class="instructions-text">${esc(instructionsText(a))}</p>` : ""}
           ${instructionsFileBlock}
           ${uploadFolderBlock}
-          ${a.allowedFileTypes === "quiz" ? "" : `<div class="muted">Type: ${a.allowedFileTypes}</div>`}
-          <div class="muted">Total points: ${a.totalPoints}</div>
+          ${a.allowedFileTypes === "quiz" ? "" : `<div class="muted">Type: ${esc(a.allowedFileTypes)}</div>`}
+          <div class="muted">Total points: ${esc(String(a.totalPoints))}</div>
           ${isPastDue(a)
-            ? `<p class="status-pending" style="display:inline-block; margin-top:0.5rem;">Closed — deadline passed (was due ${a.dueDate})</p>`
+            ? `<p class="status-pending" style="display:inline-block; margin-top:0.5rem;">Closed — deadline passed (was due ${esc(a.dueDate)})</p>`
             : a.allowedFileTypes === "quiz"
             ? renderQuizIntro(aDoc.id, a)
             : renderSubmitForm(aDoc.id, a)}`;
@@ -920,15 +920,15 @@ async function loadEverything() {
         // - show it so the student isn't left thinking the grade vanished.
         const hasOldGrade = s.finalGrade?.score !== undefined && a.totalPoints !== undefined;
         const oldGradeLine = s.status === "returned" && hasOldGrade
-          ? `<p class="muted">Current grade (updates when re-graded): ${s.finalGrade.score} / ${a.totalPoints}</p>`
+          ? `<p class="muted">Current grade (updates when re-graded): ${esc(String(s.finalGrade.score))} / ${esc(String(a.totalPoints))}</p>`
           : "";
         row.innerHTML = `
-          <strong>${a.title}</strong>
-          <span class="status-${s.status}"> — ${statusLabel}</span>
+          <strong>${esc(a.title)}</strong>
+          <span class="status-${esc(s.status)}"> — ${statusLabel}</span>
           ${s.status === "returned" && s.finalGrade?.feedback ? `<p class="muted">${esc(s.finalGrade.feedback)}</p>` : ""}
           ${oldGradeLine}
           ${s.status !== "published" && penaltyNote(a.totalPoints, s.returnCount)
-            ? `<p class="status-returned" data-cap-note>Late resubmission: your max score is now ${maxAfterReturns(a.totalPoints, s.returnCount)} / ${a.totalPoints} (−${RETURN_PENALTY} each time it is returned for revision).</p>` : ""}
+            ? `<p class="status-returned" data-cap-note>Late resubmission: your max score is now ${maxAfterReturns(a.totalPoints, s.returnCount)} / ${esc(String(a.totalPoints))} (−${RETURN_PENALTY} each time it is returned for revision).</p>` : ""}
           ${materialBlock(a)}
           ${renderSubmittedWork(s, a)}
           ${actionsBlock}`;
@@ -1218,7 +1218,7 @@ function renderOutline(assignmentsBySubject, subDocsByAssignment, topicOrderBySu
         const isMaterial = a.type === "material";
         const st = itemStatus(a, subDocsByAssignment.get(d.id), doneMaterialIds.has(d.id));
         navOrder.push({ id: d.id, subject: subjectName });
-        html += `<button type="button" class="outline-item" data-jump="${d.id}" data-title="${esc(a.title)}">
+        html += `<button type="button" class="outline-item" data-jump="${esc(d.id)}" data-title="${esc(a.title)}">
           <span class="outline-item-icon" title="${isMaterial ? "Material (read)" : "Assignment (submit)"}" aria-hidden="true">${isMaterial ? "&#128196;" : "&#9998;"}</span>
           <span class="outline-item-main">
             <span class="outline-item-title">${esc(a.title)}</span>
@@ -1272,7 +1272,7 @@ function renderUpNext(assignmentsBySubject, subDocsByAssignment, doneMaterialIds
             <div class="muted">${esc(subjectName)}${a.lesson ? ` · ${esc(a.lesson)}` : ""}${a.dueDate ? ` · due ${esc(shortDate(a.dueDate))}` : ""}</div>
           </div>
           <span class="chip chip-${st.key}">${st.label}</span>
-          <button type="button" data-upnext-jump="${d.id}">Open</button>
+          <button type="button" data-upnext-jump="${esc(d.id)}">Open</button>
         </div>`;
       }).join("")}
     </div>`;
@@ -1525,7 +1525,8 @@ function materialBlock(a) {
   let html = "";
   for (const [url, label] of sources) {
     if (!url) continue;
-    const embedded = toEmbedUrl(url); // non-null => embedBlockFor renders an iframe
+    const web = isHttpUrl(url);
+    const embedded = web ? toEmbedUrl(url) : null; // non-null => embedBlockFor renders an iframe
     const key = embedded || url;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -1538,17 +1539,17 @@ function materialBlock(a) {
     const body = embedBlockFor(url, { variant: "material", label });
     // Offline reading: a direct Drive/Docs download link, unless the teacher
     // unticked "Allow students to download" (missing field = allowed).
-    const dl = a.allowDownload !== false ? toDownloadUrl(url) : null;
-    const dlBtn = dl ? `<a class="material-download" href="${dl}" target="_blank" rel="noopener" title="Save it while you have signal, then read it offline">&#11015; Download</a>` : "";
+    const dl = web && a.allowDownload !== false ? toDownloadUrl(url) : null;
+    const dlBtn = dl ? `<a class="material-download" href="${esc(dl)}" target="_blank" rel="noopener" title="Save it while you have signal, then read it offline">&#11015; Download</a>` : "";
     const head = embedded
-      ? `<div class="material-viewer-head"><strong>${label}</strong>${dlBtn}<a href="${url}" target="_blank" rel="noopener">Open &#8599;</a>${openInChromeButton(url)}</div>`
+      ? `<div class="material-viewer-head"><strong>${label}</strong>${dlBtn}<a href="${esc(url)}" target="_blank" rel="noopener">Open &#8599;</a>${openInChromeButton(url)}</div>`
       : `<div class="material-viewer-head"><strong>${label}</strong>${dlBtn}</div>`;
     // Explicit escape hatch under the embed - a Drive preview can render blank
     // or dark (system dark mode) inside its cross-origin frame, which we can't
     // restyle, so give the student a one-tap way to open the real file.
     // The iPhone Drive card (embedBlockFor) is already one big Open button.
     const foot = embedded && !usesIosFileCard(url)
-      ? `<div class="muted" style="padding:0.55rem 0.9rem; border-top:1px solid var(--gray-border); font-size:0.9em;">Can't see the preview? <a href="${url}" target="_blank" rel="noopener">Open it directly &#8599;</a>${openInChromeButton(url)}</div>`
+      ? `<div class="muted" style="padding:0.55rem 0.9rem; border-top:1px solid var(--gray-border); font-size:0.9em;">Can't see the preview? <a href="${esc(url)}" target="_blank" rel="noopener">Open it directly &#8599;</a>${openInChromeButton(url)}</div>`
       : "";
     html += `<div class="material-viewer">${head}${body}${foot}</div>`;
   }
@@ -1561,7 +1562,7 @@ function materialBlock(a) {
 // of "undefined / undefined" for those.
 function renderResult(s, a) {
   const hasScore = s.finalGrade?.score !== undefined && a?.totalPoints !== undefined;
-  const scoreLine = hasScore ? `${s.finalGrade.score} / ${a.totalPoints}` : "Graded";
+  const scoreLine = hasScore ? `${esc(String(s.finalGrade.score))} / ${esc(String(a.totalPoints))}` : "Graded";
   const note = penaltyNote(a?.totalPoints, s.returnCount);
   return `<div class="card"><p><strong>${scoreLine}</strong></p>${note ? `<p class="muted" data-cap-note>${note}</p>` : ""}<p>${esc(s.finalGrade?.feedback || "")}</p></div>`;
 }
@@ -1576,26 +1577,34 @@ function renderResult(s, a) {
 // Chrome blocks (blank grey page). Show it in-page instead, same lightbox as
 // js/teacher.js openPhotoLightbox(). Event delegation: wired once, works for
 // every [data-photo-src] thumbnail rendered later.
-function openPhotoLightbox(src, label) {
+function openPhotoLightbox(src, label, opener) {
   const box = document.getElementById("photo-lightbox");
   const img = document.getElementById("photo-lightbox-img");
   if (!box || !img) return;
   img.src = src;
   img.alt = label || "";
+  box.photoOpener = opener;
   box.classList.remove("hidden");
+  document.getElementById("photo-lightbox-close")?.focus();
 }
-document.getElementById("photo-lightbox-close")?.addEventListener("click", () =>
-  document.getElementById("photo-lightbox").classList.add("hidden"));
+function closePhotoLightbox() {
+  const box = document.getElementById("photo-lightbox");
+  box.classList.add("hidden");
+  if (box.photoOpener?.isConnected) box.photoOpener.focus();
+}
+function onPhotoLightboxKey(e) {
+  const box = document.getElementById("photo-lightbox");
+  if (e.key === "Escape" && box && !box.classList.contains("hidden")) closePhotoLightbox();
+}
+document.getElementById("photo-lightbox-close")?.addEventListener("click", closePhotoLightbox);
 document.getElementById("photo-lightbox")?.addEventListener("click", (e) => {
-  if (e.target.id === "photo-lightbox") e.currentTarget.classList.add("hidden");
+  if (e.target.id === "photo-lightbox") closePhotoLightbox();
 });
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-photo-src]");
-  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title);
+  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title, btn);
 });
-document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") document.getElementById("photo-lightbox")?.classList.add("hidden");
-});
+document.addEventListener("keydown", onPhotoLightboxKey);
 
 function renderSubmittedWork(s, a = null) {
   const parts = [];
@@ -1661,8 +1670,8 @@ function renderSubmitForm(assignmentId, assignment, prefill = null) {
   const info = CODE_LANGS[lang];
   const photoBlock = (type === "image" || type === "document" || type === "project") ? `
       <label>Or take/upload photos (up to ${MAX_PHOTOS} pages - select several at once in order, or add one at a time)</label>
-      <input type="file" accept="image/*" multiple class="submission-photo" data-assignment="${assignmentId}" />
-      <div class="photo-thumbs" data-thumbs="${assignmentId}"></div>
+      <input type="file" accept="image/*" multiple class="submission-photo" data-assignment="${esc(assignmentId)}" />
+      <div class="photo-thumbs" data-thumbs="${esc(assignmentId)}"></div>
       <p class="muted">Each photo is compressed and saved directly - skip the link above if you use this. For full-quality photos, check if your teacher gave a shared folder link in the Instructions above - upload there instead and paste that file's link.</p>` : "";
   // For "code" assignments the primary path is pasting the source straight
   // into the app (saved as text - no Storage), with a Run button that
@@ -1672,21 +1681,21 @@ function renderSubmitForm(assignmentId, assignment, prefill = null) {
   const codeValue = esc(prefill?.code || (prefill ? "" : assignment?.starterCode || ""));
   const codeBlock = (type === "code") ? `
       <label>Your ${esc(info.label)} code</label>
-      <textarea class="submission-code" data-assignment="${assignmentId}" data-lang="${lang}" rows="12" spellcheck="false" placeholder="${esc(info.placeholder)}">${codeValue}</textarea>
-      <input type="file" accept="${info.accept}" class="submission-code-file" data-assignment="${assignmentId}" />
+      <textarea class="submission-code" data-assignment="${esc(assignmentId)}" data-lang="${lang}" rows="12" spellcheck="false" placeholder="${esc(info.placeholder)}">${codeValue}</textarea>
+      <input type="file" accept="${info.accept}" class="submission-code-file" data-assignment="${esc(assignmentId)}" />
       <p class="muted">${esc(info.hint)}</p>
       ${info.mode === "run" ? `
       <label>Program input (optional - what you would type when the program asks, one answer per line)</label>
       <textarea class="submission-stdin code-stdin" rows="2" spellcheck="false"></textarea>` : ""}
       <div class="code-run">
-        <button type="button" class="secondary submission-run" data-assignment="${assignmentId}" data-lang="${lang}">${info.mode === "preview" ? "&#128065; Preview" : "&#9654; Run"}</button>
+        <button type="button" class="secondary submission-run" data-assignment="${esc(assignmentId)}" data-lang="${lang}">${info.mode === "preview" ? "&#128065; Preview" : "&#9654; Run"}</button>
         <span class="muted run-note">${info.mode === "preview"
           ? "Your page shows below, only on this device."
           : "Runs on a free public code runner (wandbox.org) - your code is sent there to execute."}</span>
       </div>
-      <pre class="code-output hidden" data-output="${assignmentId}"></pre>
-      <div class="hidden" data-preview="${assignmentId}"></div>` : "";
-  const demoValue = prefill?.demoLink ? ` value="${String(prefill.demoLink).replace(/"/g, "&quot;")}"` : "";
+      <pre class="code-output hidden" data-output="${esc(assignmentId)}"></pre>
+      <div class="hidden" data-preview="${esc(assignmentId)}"></div>` : "";
+  const demoValue = prefill?.demoLink ? ` value="${esc(prefill.demoLink)}"` : "";
   const demoBlock = (type === "project") ? `
       <label>Demo video link (YouTube unlisted or Drive, "anyone with the link")</label>
       <input type="url" class="submission-demo" placeholder="https://youtu.be/..."${demoValue} />
@@ -1694,10 +1703,10 @@ function renderSubmitForm(assignmentId, assignment, prefill = null) {
   // prefill: { id, link, photoPages, code, demoLink } - present only when editing an
   // existing submission in place, never on the normal blank first-submit form.
   const submissionAttr = prefill ? ` data-submission="${esc(prefill.id)}"` : "";
-  const linkValue = prefill?.link ? ` value="${String(prefill.link).replace(/"/g, "&quot;")}"` : "";
+  const linkValue = prefill?.link ? ` value="${esc(prefill.link)}"` : "";
   const cancelBtn = prefill ? ` <button type="button" class="secondary" data-cancel-edit>Cancel</button>` : "";
   return `
-    <form class="submit-form" data-assignment="${assignmentId}"${submissionAttr}>
+    <form class="submit-form" data-assignment="${esc(assignmentId)}"${submissionAttr}>
       ${codeBlock}
       <label>${type === "code" ? "Or a submission link (optional)" : type === "project" ? "Project link (GitHub repo or shared Drive folder)" : "Submission link"}</label>
       <input type="url" class="submission-link" placeholder="https://..."${linkValue} />
@@ -1825,7 +1834,7 @@ function renderPhotoThumbs(assignmentId) {
   const photos = pendingPhotos.get(assignmentId) || [];
   container.innerHTML = photos.map((src, i) => `
     <div class="photo-thumb">
-      <img src="${src}" />
+      <img src="${esc(src)}" />
       <button type="button" data-remove-photo="${i}">x</button>
     </div>`).join("");
   container.querySelectorAll("[data-remove-photo]").forEach((b) =>
@@ -2135,15 +2144,15 @@ function renderQuizIntro(assignmentId, a) {
   const secs = a.quiz?.secondsPerItem || 60;
   return `
     <div class="quiz-intro">
-      <p><strong>&#128221; Quiz · ${n} items · about ${Math.ceil((n * secs) / 60)} minutes</strong></p>
+      <p><strong>&#128221; Quiz · ${esc(n)} items · about ${Math.ceil((n * secs) / 60)} minutes</strong></p>
       <ul class="quiz-rules">
         <li>One question at a time. <strong>You can't go back.</strong></li>
-        <li>You have <strong>${secs} seconds</strong> for each item.</li>
+        <li>You have <strong>${esc(secs)} seconds</strong> for each item.</li>
         <li>Leaving this screen (opening another app or tab) is <strong>recorded and shown to your teacher</strong>.</li>
         <li>${quizFullscreenSupported() ? "The quiz runs in <strong>full screen</strong>. Leaving full screen, switching apps, or pressing the screenshot key" : "Switching apps or pressing the screenshot key"} counts as a <strong>breach</strong> - <strong>${QUIZ_BREACH_LIMIT} breaches submits your quiz automatically</strong>.</li>
         <li>You can take it <strong>only once</strong>. Make sure your internet is stable first.</li>
       </ul>
-      <button type="button" class="quiz-start-btn" data-start-quiz="${assignmentId}">Start quiz</button>
+      <button type="button" class="quiz-start-btn" data-start-quiz="${esc(assignmentId)}">Start quiz</button>
     </div>`;
 }
 
@@ -2721,7 +2730,7 @@ el("sign-out").addEventListener("click", signOutUser);
 // while the student has unsaved photos, typed code/link, or a quiz on screen
 // (then a toast asks them to refresh after submitting). A sessionStorage marker
 // stops a reload loop if a cached shell keeps serving the old version.
-const APP_VERSION = 15;
+const APP_VERSION = 20;
 let versionToastShown = false;
 
 function hasTypedWork() {
@@ -2793,6 +2802,7 @@ async function refreshFresh() {
   refreshing = true;
   try {
     await loadEverything();
+    el("conn-error")?.remove();
   } catch (err) {
     showConnectionError(err);
   } finally {
@@ -2901,6 +2911,8 @@ function showConnectionError(err) {
   retry.addEventListener("click", () => { retry.disabled = true; firstLoad().catch(showConnectionError); });
   banner.appendChild(retry);
   console.error("Initial load failed:", err);
+  // js/error-report.js records it in the Error inbox.
+  window.dispatchEvent(new CustomEvent("lms:load-error", { detail: err }));
 }
 
 // First dashboard load: a stalled read (weak signal) shows the retry card after
@@ -2917,8 +2929,8 @@ guardPage("student").then(async (user) => {
   // Header account: Google profile photo when available, else a circle with the
   // email initial; real display name beside it, full email on hover.
   const av = el("student-avatar");
-  if (user.photoURL) {
-    av.innerHTML = `<img src="${user.photoURL}" alt="" referrerpolicy="no-referrer" />`;
+  if (isHttpUrl(user.photoURL)) {
+    av.innerHTML = `<img src="${esc(user.photoURL)}" alt="" referrerpolicy="no-referrer" />`;
     av.classList.add("has-photo");
   } else {
     av.textContent = (user.email[0] || "?").toUpperCase();

@@ -149,8 +149,8 @@ export function signOutUser() {
 // Requires "Email link (passwordless sign-in)" enabled in Firebase Console
 // -> Authentication -> Sign-in method (under the Email/Password provider).
 // No firestore.rules change: this populates request.auth.token.email +
-// email_verified just like Google, and the rules key off email/uid only,
-// never sign_in_provider.
+// email_verified just like Google. The rules require a verified email and
+// key off email/uid, never sign_in_provider.
 const EMAIL_STORAGE_KEY = "emailForSignIn";
 
 // Sends the sign-in link. Lands the student back on this same index.html to
@@ -245,11 +245,13 @@ export function guardPage(expectedRole) {
       try {
         role = cachedRole || ((await isTeacherEmail(user.email)) ? "teacher" : "student");
         if (!cachedRole) setCachedRole(user.email, role);
-      } catch {
+      } catch (err) {
         // Network/Firestore hiccup - don't hang on a blank page.
         document.body.insertAdjacentHTML("afterbegin",
           '<div class="card" style="margin:1rem;">Could not load your account (check your internet). <button type="button" onclick="location.reload()">Retry</button></div>');
         resolve(null);
+        // js/error-report.js records it in the Error inbox.
+        try { window.dispatchEvent(new CustomEvent("lms:load-error", { detail: err })); } catch { /* best effort */ }
         return;
       }
       // Teacher/admin "View as student": a teacher opens student.html with an

@@ -2,6 +2,18 @@
 
 Read this first when you come back. Keep it short. Replace "Next" each session instead of piling up old lists.
 
+## 2026-12-29: monitoring (branch `feature/site-monitor`, not pushed)
+Asked for by the principal: the database sometimes errors. Built: a 15-minute uptime check with one
+GitHub issue per outage, and failed dashboard loads in the Error inbox. See
+`docs/design-notes/monitoring.md`.
+
+Decisions: free only (GitHub Actions, no new service or secret); no `firestore.rules` change; no
+sign-in to production; alerts by GitHub issue and its email.
+
+Release steps (each needs ian's OK): push the branch, open a PR, wait for the 4 green checks, merge
+(Vercel deploys). Then Actions, "Uptime check", Run workflow with `test_alert` ticked, and confirm
+the email arrives (GitHub Settings, Notifications).
+
 ## Current job: Roadmap Phase A (safety net)
 Source: `LMS_REVIEW.md` Phase A. Planned 2026-12-19 (Opus); build on Sonnet 5.5.
 

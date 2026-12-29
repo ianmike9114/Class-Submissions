@@ -1,6 +1,6 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
-import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig, singleFlight } from "./shared.js?v=5";
-import { guardPage, signOutUser } from "./auth.js?v=10";
+import { normTerm, normYear, displayStudentName, escAttr, matchesNameSearch, parseManualNumber, inviteDocId, photosFreeable, photoSig, singleFlight, isHttpUrl } from "./shared.js?v=5";
+import { guardPage, signOutUser } from "./auth.js?v=12";
 import {
   collection, addDoc, doc, setDoc, updateDoc, deleteDoc, deleteField, writeBatch, getDoc, getDocs, getCountFromServer, query, where, orderBy, limit, serverTimestamp, increment,
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -227,19 +227,31 @@ async function quizQuestions(assignmentId, a) {
 // render unreliably (sometimes just the raw base64 text). Show it in-page
 // instead. Wired once via event delegation (below) so any current or future
 // [data-photo-src] thumbnail works without per-render rewiring.
-function openPhotoLightbox(src, label) {
+function openPhotoLightbox(src, label, opener) {
+  const box = el("photo-lightbox");
   const img = el("photo-lightbox-img");
   img.src = src;
   img.alt = label || "";
-  el("photo-lightbox").classList.remove("hidden");
+  box.photoOpener = opener;
+  box.classList.remove("hidden");
+  el("photo-lightbox-close").focus();
 }
-el("photo-lightbox-close").addEventListener("click", () => el("photo-lightbox").classList.add("hidden"));
+function closePhotoLightbox() {
+  const box = el("photo-lightbox");
+  box.classList.add("hidden");
+  if (box.photoOpener?.isConnected) box.photoOpener.focus();
+}
+function onPhotoLightboxKey(e) {
+  if (e.key === "Escape" && !el("photo-lightbox").classList.contains("hidden")) closePhotoLightbox();
+}
+el("photo-lightbox-close").addEventListener("click", closePhotoLightbox);
 el("photo-lightbox").addEventListener("click", (e) => {
-  if (e.target.id === "photo-lightbox") el("photo-lightbox").classList.add("hidden");
+  if (e.target.id === "photo-lightbox") closePhotoLightbox();
 });
+document.addEventListener("keydown", onPhotoLightboxKey);
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-photo-src]");
-  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title);
+  if (btn) openPhotoLightbox(btn.dataset.photoSrc, btn.title, btn);
 });
 
 // Cascade deletes (subject/section/assignment - each wipes everything
@@ -543,7 +555,7 @@ async function getPendingCounts() {
 // or section card). The click handler (see goToPendingFromBadge below) jumps
 // straight to the pending work instead of making the teacher drill down.
 function pendingBadge(count, target = "") {
-  return count ? ` <button type="button" class="status-pending badge-link" data-goto-pending="${target}" title="Go to pending work">${count} pending</button>` : "";
+  return count ? ` <button type="button" class="status-pending badge-link" data-goto-pending="${escAttr(target)}" title="Go to pending work">${count} pending</button>` : "";
 }
 
 // ---------- leave-request counts (mirrors getPendingCounts()/pendingBadge() above) ----------
@@ -690,7 +702,7 @@ function missingWorkBadge(count) {
 }
 
 function leaveBadge(count, target = "") {
-  return count ? ` <button type="button" class="status-pending badge-link" data-goto-leave-badge="${target}" title="Go to leave requests">${count} leave request${count > 1 ? "s" : ""}</button>` : "";
+  return count ? ` <button type="button" class="status-pending badge-link" data-goto-leave-badge="${escAttr(target)}" title="Go to leave requests">${count} leave request${count > 1 ? "s" : ""}</button>` : "";
 }
 
 // ---------- pending invites (invite-by-email auto-join, mirrors getPendingCounts()/getLeaveRequestCounts() above) ----------
@@ -701,7 +713,7 @@ async function getPendingInvites() {
     if (!ownedByViewAs(d.data())) return; // admin's unfiltered invites query includes every teacher's - narrow to mine/legacy
     const sectionId = d.data().sectionId;
     if (!bySection.has(sectionId)) bySection.set(sectionId, []);
-    bySection.get(sectionId).push({ id: d.id, ...d.data() });
+    bySection.get(sectionId).push({ ...d.data(), id: d.id });
   });
   return bySection;
 }
@@ -713,7 +725,7 @@ async function getMasterLists() {
   const snap = await getDocs(ownerScopedQuery("masterLists"));
   return snap.docs
     .filter((d) => ownedByViewAs(d.data()))
-    .map((d) => ({ id: d.id, ...d.data() }))
+    .map((d) => ({ ...d.data(), id: d.id }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
@@ -763,14 +775,14 @@ async function applyMasterListToSection(listId, sectionId, sectionName, pendingI
 // teacher looks for it instead of needing to be found before clicking Open.
 function renderAddStudentPanel(container, sectionId, section, pendingInvites, masterLists) {
   container.innerHTML = `
-    <details style="margin-top:0.5rem;" data-qr-toggle="${sectionId}">
+    <details style="margin-top:0.5rem;" data-qr-toggle="${escAttr(sectionId)}">
       <summary class="muted" style="cursor:pointer;">Show QR</summary>
       <div style="margin-top:0.5rem;">
-        <p class="muted" style="margin:0 0 0.35rem;"><strong>${state.subjectName || "—"}</strong> — ${section.sectionName}</p>
-        <div id="qr-${sectionId}" class="qr-code"></div>
+        <p class="muted" style="margin:0 0 0.35rem;"><strong>${escAttr(state.subjectName || "—")}</strong> — ${escAttr(section.sectionName)}</p>
+        <div id="qr-${escAttr(sectionId)}" class="qr-code"></div>
         <p class="muted">Scan to join, or share this link:<br>
-          <a href="${joinLinkFor(section.joinCode)}" target="_blank" rel="noopener">${joinLinkFor(section.joinCode)}</a></p>
-        <button type="button" class="secondary" data-copy-join="${joinLinkFor(section.joinCode)}">Copy join link</button>
+          <a href="${escAttr(joinLinkFor(section.joinCode))}" target="_blank" rel="noopener">${escAttr(joinLinkFor(section.joinCode))}</a></p>
+        <button type="button" class="secondary" data-copy-join="${escAttr(joinLinkFor(section.joinCode))}">Copy join link</button>
         <p class="muted" style="font-size:0.85em;">Tip for students: after scanning, tap "Open in Safari/Chrome" on the banner that pops up — don't use the in-scanner preview, sign-in won't work there.</p>
       </div>
     </details>
@@ -784,7 +796,7 @@ function renderAddStudentPanel(container, sectionId, section, pendingInvites, ma
           <label>Student's name (as it should appear on your roster)</label>
           ${section.roster?.length ? `
           <select class="invite-name-select">
-            ${rosterNames(section.roster).map((name) => `<option value="${name}">${name}</option>`).join("")}
+            ${rosterNames(section.roster).map((name) => `<option value="${escAttr(name)}">${escAttr(name)}</option>`).join("")}
             <option value="__other__">Other (type a name)</option>
           </select>
           <input class="invite-name" placeholder="e.g. Alcaide, Led Jervis J." style="display:none;" />` : `
@@ -805,7 +817,7 @@ function renderAddStudentPanel(container, sectionId, section, pendingInvites, ma
           ${pendingInvites.length ? pendingInvites.map((inv) => `
             <div style="display:flex; align-items:center; gap:0.5rem; margin-top:0.35rem;">
               <span class="muted">Pending: ${escAttr(displayStudentName(inv.studentName))} (${escAttr(inv.studentEmail || "")})</span>
-              <button type="button" class="secondary" data-cancel-invite="${inv.id}">Cancel</button>
+              <button type="button" class="secondary" data-cancel-invite="${escAttr(inv.id)}">Cancel</button>
             </div>`).join("") : ""}
         </div>
       </div>
@@ -816,7 +828,7 @@ function renderAddStudentPanel(container, sectionId, section, pendingInvites, ma
         ${masterLists.length ? `
         <select class="master-list-select">
           <option value="">Choose a list…</option>
-          ${masterLists.map((l) => `<option value="${l.id}">${l.name} (${l.students.length})</option>`).join("")}
+          ${masterLists.map((l) => `<option value="${escAttr(l.id)}">${escAttr(l.name)} (${l.students.length})</option>`).join("")}
         </select>
         <button type="button" class="apply-master-list-btn">Invite everyone in this list</button>` : `
         <p class="muted">No saved lists yet — build one from an already-enrolled section's Enrolled Students page, or add one from Student Lists in the header.</p>`}
@@ -1235,6 +1247,8 @@ async function refreshNotifications(opts) {
   const countEl = el("notif-count");
   countEl.textContent = lastNotifications.totalCount;
   countEl.classList.toggle("hidden", lastNotifications.totalCount === 0);
+  el("notif-bell").setAttribute("aria-label",
+    lastNotifications.totalCount ? `Notifications, ${lastNotifications.totalCount} unread` : "Notifications");
 }
 
 function closeNotifDropdown() {
@@ -1278,24 +1292,24 @@ function renderNotifDropdown() {
   }
 
   const submissionRows = submissions.map((s) => `
-    <button class="notif-item" data-goto-assignment="${s.subjectId}|${s.sectionId}|${s.assignmentId}">
-      ${s.title} <span class="muted">(${s.subjectName} &rsaquo; ${s.sectionName})</span> — ${s.count} pending
+    <button class="notif-item" data-goto-assignment="${escAttr(s.subjectId)}|${escAttr(s.sectionId)}|${escAttr(s.assignmentId)}">
+      ${escAttr(s.title)} <span class="muted">(${escAttr(s.subjectName)} &rsaquo; ${escAttr(s.sectionName)})</span> — ${s.count} pending
     </button>`).join("");
   const leaveRows = leaves.map((l) => `
-    <button class="notif-item" data-goto-leave="${l.subjectId}|${l.sectionId}">
-      ${l.subjectName} &rsaquo; ${l.sectionName} — ${l.count} leave request${l.count > 1 ? "s" : ""}
+    <button class="notif-item" data-goto-leave="${escAttr(l.subjectId)}|${escAttr(l.sectionId)}">
+      ${escAttr(l.subjectName)} &rsaquo; ${escAttr(l.sectionName)} — ${l.count} leave request${l.count > 1 ? "s" : ""}
     </button>`).join("");
   const joinRows = joins.map((j) => {
     const pendingCount = j.students.filter((s) => s.status === "pending").length;
     const names = j.students.map((s) => escAttr(displayStudentName(s.studentName)) + (s.status === "pending" ? " (needs approval)" : "")).join(", ");
     return `
-    <button class="notif-item" data-goto-join="${j.subjectId}|${j.sectionId}">
-      ${names} ${pendingCount ? "want to join" : "joined"} <span class="muted">(${j.subjectName} &rsaquo; ${j.sectionName})</span>
+    <button class="notif-item" data-goto-join="${escAttr(j.subjectId)}|${escAttr(j.sectionId)}">
+      ${names} ${pendingCount ? "want to join" : "joined"} <span class="muted">(${escAttr(j.subjectName)} &rsaquo; ${escAttr(j.sectionName)})</span>
     </button>`;
   }).join("");
   const redoRows = redos.map((r) => `
-    <button class="notif-item" data-goto-assignment="${r.subjectId}|${r.sectionId}|${r.assignmentId}">
-      ${r.title} <span class="muted">(${r.subjectName} &rsaquo; ${r.sectionName})</span> — ${r.count} redo request${r.count > 1 ? "s" : ""}
+    <button class="notif-item" data-goto-assignment="${escAttr(r.subjectId)}|${escAttr(r.sectionId)}|${escAttr(r.assignmentId)}">
+      ${escAttr(r.title)} <span class="muted">(${escAttr(r.subjectName)} &rsaquo; ${escAttr(r.sectionName)})</span> — ${r.count} redo request${r.count > 1 ? "s" : ""}
     </button>`).join("");
 
   dropdown.innerHTML =
@@ -1458,20 +1472,20 @@ async function getEnrollmentNotRespondingOverview() {
   ]);
 
   const subjects = subjSnap.docs
-    .map((d) => ({ id: d.id, ...d.data() }))
+    .map((d) => ({ ...d.data(), id: d.id }))
     .filter((s) => ownedByViewAs(s) && !s.archived);
 
   // sectionId -> [section], subjectId keyed; assignmentId/section maps; and
   // assignmentId -> Set<studentUID> of who has submitted it (owned subs only).
   const sectionsBySubject = new Map();
   sectSnapAll.docs.filter((d) => ownedByViewAs(d.data())).forEach((d) => {
-    const s = { id: d.id, ...d.data() };
+    const s = { ...d.data(), id: d.id };
     if (!sectionsBySubject.has(s.subjectId)) sectionsBySubject.set(s.subjectId, []);
     sectionsBySubject.get(s.subjectId).push(s);
   });
   const assignmentsBySection = new Map();
   assignSnapAll.docs.filter((d) => ownedByViewAs(d.data())).forEach((d) => {
-    const a = { id: d.id, ...d.data() };
+    const a = { ...d.data(), id: d.id };
     if (!assignmentsBySection.has(a.sectionId)) assignmentsBySection.set(a.sectionId, []);
     assignmentsBySection.get(a.sectionId).push(a);
   });
@@ -1556,12 +1570,12 @@ function renderNotRespondingOverview(data) {
   if (data.length === 0) return '<p class="muted">No missing activity across your classes.</p>';
   return data.map((subj) => `
     <div style="margin-bottom:1rem;">
-      <strong>${subj.subjectName}</strong>
+      <strong>${escAttr(subj.subjectName)}</strong>
       ${subj.sections.map((sec) => {
         const pct = sec.expectedCount ? Math.floor((sec.submittedCount / sec.expectedCount) * 100) : 0;
         return `
         <div style="margin-top:0.5rem;">
-          <span class="muted">${sec.sectionName} — ${sec.rows.length} behind of ${sec.enrolledTotal} enrolled</span>
+          <span class="muted">${escAttr(sec.sectionName)} — ${sec.rows.length} behind of ${sec.enrolledTotal} enrolled</span>
           <div class="progress-track"><div class="progress-fill" style="width:${pct}%;"></div></div>
           <div class="muted" style="font-size:0.85em;">${sec.submittedCount}/${sec.expectedCount} submissions in — ${pct}% complete. Table numbers show submitted / total per student.</div>
           <table class="records-grid"><thead><tr><th>Name</th><th>Email</th><th>Written</th><th>Performance</th></tr></thead><tbody>
@@ -1767,18 +1781,18 @@ async function loadSubjects() {
     const row = document.createElement("div");
     row.className = "card";
     row.innerHTML = `
-      <strong>${s.name}</strong>
-      <span class="muted" id="year-term-${d.id}">(${s.gradeLevel} — SY ${s.schoolYear || "—"} · Term ${s.term || "—"})</span>
-      <span data-subj-badge="pending:${d.id}"></span><span data-subj-badge="join:${d.id}"></span><span data-subj-badge="missing:${d.id}"></span><span data-subj-badge="leave:${d.id}"></span>
+      <strong>${escAttr(s.name)}</strong>
+      <span class="muted" id="year-term-${escAttr(d.id)}">(${escAttr(s.gradeLevel)} — SY ${escAttr(s.schoolYear || "—")} · Term ${escAttr(s.term || "—")})</span>
+      <span data-subj-badge="pending:${escAttr(d.id)}"></span><span data-subj-badge="join:${escAttr(d.id)}"></span><span data-subj-badge="missing:${escAttr(d.id)}"></span><span data-subj-badge="leave:${escAttr(d.id)}"></span>
       ${s.archived ? '<span class="muted"> — archived</span>' : ""}
-      <div id="year-term-edit-${d.id}"></div>
+      <div id="year-term-edit-${escAttr(d.id)}"></div>
       <div style="margin-top:0.5rem;">
-        <button data-open="${d.id}">Open</button>
-        <button class="secondary" data-edit-year="${d.id}">Edit Year/Term</button>
-        <button class="secondary" data-archive="${d.id}" data-value="${!s.archived}">
+        <button data-open="${escAttr(d.id)}">Open</button>
+        <button class="secondary" data-edit-year="${escAttr(d.id)}">Edit Year/Term</button>
+        <button class="secondary" data-archive="${escAttr(d.id)}" data-value="${!s.archived}">
           ${s.archived ? "Unarchive" : "Archive"}
         </button>
-        <button class="danger icon" data-delete-subject="${d.id}" title="Delete subject" aria-label="Delete subject">×</button>
+        <button class="danger icon" data-delete-subject="${escAttr(d.id)}" title="Delete subject" aria-label="Delete subject">×</button>
       </div>`;
     list.appendChild(row);
   });
@@ -1825,14 +1839,14 @@ async function editSubjectYearTerm(subjectId) {
   const container = el(`year-term-edit-${subjectId}`);
   container.innerHTML = `
     <label>School Year</label>
-    <input id="edit-year-${subjectId}" value="${s.schoolYear || ""}" placeholder="e.g. 2026-2027" />
+    <input id="edit-year-${escAttr(subjectId)}" value="${escAttr(s.schoolYear || "")}" placeholder="e.g. 2026-2027" />
     <label>Term</label>
-    <select id="edit-term-${subjectId}">
+    <select id="edit-term-${escAttr(subjectId)}">
       <option value="1" ${s.term === "1" ? "selected" : ""}>Term 1</option>
       <option value="2" ${s.term === "2" ? "selected" : ""}>Term 2</option>
       <option value="3" ${s.term === "3" ? "selected" : ""}>Term 3</option>
     </select>
-    <button data-save-year="${subjectId}">Save</button>`;
+    <button data-save-year="${escAttr(subjectId)}">Save</button>`;
 
   container.querySelector("[data-save-year]").addEventListener("click", async () => {
     await updateDoc(doc(db, "subjects", subjectId), {
@@ -1957,10 +1971,10 @@ async function searchGlobally() {
   }
   if (requestId !== searchRequestSeq) return;
 
-  const subjects = subjectsSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter(ownedByViewAs);
-  const sections = sectionsSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter(ownedByViewAs);
-  const assignments = assignmentsSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter(ownedByViewAs);
-  const submissions = submissionsSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter(ownedByViewAs);
+  const subjects = subjectsSnap.docs.map((d) => ({ ...d.data(), id: d.id })).filter(ownedByViewAs);
+  const sections = sectionsSnap.docs.map((d) => ({ ...d.data(), id: d.id })).filter(ownedByViewAs);
+  const assignments = assignmentsSnap.docs.map((d) => ({ ...d.data(), id: d.id })).filter(ownedByViewAs);
+  const submissions = submissionsSnap.docs.map((d) => ({ ...d.data(), id: d.id })).filter(ownedByViewAs);
 
   const subjectsById = new Map(subjects.map((s) => [s.id, s]));
   const sectionsById = new Map(sections.map((s) => [s.id, s]));
@@ -1977,20 +1991,20 @@ async function searchGlobally() {
   }
 
   const subjectRows = matchedSubjects.map((s) => `
-    <button class="notif-item" data-jump-subject="${s.id}">${s.name}</button>`).join("");
+    <button class="notif-item" data-jump-subject="${escAttr(s.id)}">${escAttr(s.name)}</button>`).join("");
   const sectionRows = matchedSections.map((sec) => {
     const subj = subjectsById.get(sec.subjectId) || {};
     return `
-      <button class="notif-item" data-jump-section="${sec.subjectId || ""}|${sec.id}">
-        ${sec.sectionName} <span class="muted">(${subj.name || "—"})</span>
+      <button class="notif-item" data-jump-section="${escAttr(sec.subjectId || "")}|${escAttr(sec.id)}">
+        ${escAttr(sec.sectionName)} <span class="muted">(${escAttr(subj.name || "—")})</span>
       </button>`;
   }).join("");
   const assignmentRows = matchedAssignments.map((a) => {
     const sec = sectionsById.get(a.sectionId) || {};
     const subj = subjectsById.get(sec.subjectId) || {};
     return `
-      <button class="notif-item" data-jump-assignment-only="${sec.subjectId || ""}|${a.sectionId || ""}|${a.id}">
-        ${a.title} <span class="muted">(${subj.name || "—"} &rsaquo; ${sec.sectionName || "—"})</span>
+      <button class="notif-item" data-jump-assignment-only="${escAttr(sec.subjectId || "")}|${escAttr(a.sectionId || "")}|${escAttr(a.id)}">
+        ${escAttr(a.title)} <span class="muted">(${escAttr(subj.name || "—")} &rsaquo; ${escAttr(sec.sectionName || "—")})</span>
       </button>`;
   }).join("");
   const studentRows = matchedStudents.map((m) => {
@@ -1998,9 +2012,9 @@ async function searchGlobally() {
     const sec = sectionsById.get(a.sectionId) || {};
     const subj = subjectsById.get(sec.subjectId) || {};
     return `
-      <button class="notif-item" data-jump-student="${sec.subjectId || ""}|${a.sectionId || ""}|${m.assignmentId}">
+      <button class="notif-item" data-jump-student="${escAttr(sec.subjectId || "")}|${escAttr(a.sectionId || "")}|${escAttr(m.assignmentId)}">
         ${escAttr(displayStudentName(m.studentName))} <span class="status-${escAttr(m.status)}">— ${escAttr(m.status)}</span>
-        <div class="muted">${subj.name || "—"} &rsaquo; ${sec.sectionName || "—"} &rsaquo; ${a.title || "—"}</div>
+        <div class="muted">${escAttr(subj.name || "—")} &rsaquo; ${escAttr(sec.sectionName || "—")} &rsaquo; ${escAttr(a.title || "—")}</div>
       </button>`;
   }).join("");
 
@@ -2056,7 +2070,7 @@ async function openSubject(subjectId) {
   state.subjectOwnerName = subject.ownerName || "—";
   el("subject-view-name").textContent = `${subject.name} (${subject.gradeLevel || "—"} — SY ${subject.schoolYear || "—"} · Term ${subject.term || "—"})`;
   show("view-subject");
-  loadSections();
+  return { done: loadSections() };
 }
 
 async function loadSections() {
@@ -2091,7 +2105,7 @@ async function loadSections() {
     retry.textContent = "Try again";
     retry.addEventListener("click", () => loadSections());
     list.appendChild(retry);
-    return;
+    return err; // restoreNavState() reports it
   }
   // Join codes are on the private records; without them the list still shows.
   const privates = await withTimeout(sectionPrivates(), 15000).catch((err) => {
@@ -2106,15 +2120,15 @@ async function loadSections() {
     const row = document.createElement("div");
     row.className = "card";
     row.innerHTML = `
-      <strong id="section-name-${d.id}">${s.sectionName}</strong>
-      <span class="muted"> — join code: <code>${s.joinCode}</code></span>
-      <span data-pending-badge="${d.id}"></span>
-      <span data-leave-badge="${d.id}"></span>
-      <div id="section-edit-${d.id}"></div>
+      <strong id="section-name-${escAttr(d.id)}">${escAttr(s.sectionName)}</strong>
+      <span class="muted"> — join code: <code>${escAttr(s.joinCode)}</code></span>
+      <span data-pending-badge="${escAttr(d.id)}"></span>
+      <span data-leave-badge="${escAttr(d.id)}"></span>
+      <div id="section-edit-${escAttr(d.id)}"></div>
       <div style="margin-top:0.5rem;">
-        <button data-open="${d.id}">Open</button>
-        <button class="secondary" data-edit-section="${d.id}">Edit name</button>
-        <button class="danger icon" data-delete-section="${d.id}" title="Delete section" aria-label="Delete section">×</button>
+        <button data-open="${escAttr(d.id)}">Open</button>
+        <button class="secondary" data-edit-section="${escAttr(d.id)}">Edit name</button>
+        <button class="danger icon" data-delete-section="${escAttr(d.id)}" title="Delete section" aria-label="Delete section">×</button>
       </div>`;
     list.appendChild(row);
   });
@@ -2155,8 +2169,8 @@ async function editSectionName(sectionId) {
   const container = el(`section-edit-${sectionId}`);
   container.innerHTML = `
     <label>Section name</label>
-    <input id="edit-section-name-${sectionId}" value="${s.sectionName}" />
-    <button data-save-section="${sectionId}">Save</button>`;
+    <input id="edit-section-name-${escAttr(sectionId)}" value="${escAttr(s.sectionName)}" />
+    <button data-save-section="${escAttr(sectionId)}">Save</button>`;
 
   container.querySelector("[data-save-section]").addEventListener("click", async () => {
     const name = el(`edit-section-name-${sectionId}`).value.trim();
@@ -2313,7 +2327,7 @@ async function openEnrolled(onlySectionId) {
     getDocs(ownerScopedQuery("enrollments", where("sectionId", "in", ids)))));
   const rows = enrollSnaps.flatMap((snap) => snap.docs)
     .filter((d) => ownedByViewAs(d.data()))
-    .map((d) => ({ id: d.id, ...d.data() }))
+    .map((d) => ({ ...d.data(), id: d.id }))
     .sort((a, b) =>
       (sectionMap.get(a.sectionId) || "").localeCompare(sectionMap.get(b.sectionId) || "")
       || a.studentName.localeCompare(b.studentName));
@@ -2323,7 +2337,7 @@ async function openEnrolled(onlySectionId) {
   if (onlySectionId) {
     const syncResult = await syncEnrolleesToMasterList(sectionData, rows);
     if (syncResult && syncResult.synced > 0) {
-      masterListNote = `<p class="muted">Synced ${syncResult.synced} new student${syncResult.synced === 1 ? "" : "s"} to master list "${syncResult.listName}".</p>`;
+      masterListNote = `<p class="muted">Synced ${syncResult.synced} new student${syncResult.synced === 1 ? "" : "s"} to master list "${escAttr(syncResult.listName)}".</p>`;
     }
     const lists = await getMasterLists();
     masterListLinkControl = `
@@ -2331,7 +2345,7 @@ async function openEnrolled(onlySectionId) {
         <label>Linked master list</label>
         <select id="master-list-link-select">
           <option value="">— None (unlinked) —</option>
-          ${lists.map((l) => `<option value="${l.id}" ${l.id === sectionData.masterListId ? "selected" : ""}>${l.name}</option>`).join("")}
+          ${lists.map((l) => `<option value="${escAttr(l.id)}" ${l.id === sectionData.masterListId ? "selected" : ""}>${escAttr(l.name)}</option>`).join("")}
         </select>
         <p class="muted">Students who join this section are added to the linked list automatically. Change or clear it here anytime.</p>
         ${masterListNote}
@@ -2343,12 +2357,12 @@ async function openEnrolled(onlySectionId) {
   // just the super admin - a regular teacher's preview is owner-scoped to
   // their own classes (asOwner below), which firestore.rules allows.
   const canViewAsStudent = !!currentUser;
-  const renderEnrolledRow = (r, n) => { const pending = r.status === "pending"; return `<tr><td>${n}</td><td id="enroll-name-${r.id}">${escAttr(displayStudentName(r.studentName))}${pending ? ' <span class="status-pending">(pending approval)</span>' : ""}${r.leaveRequested ? ' <span class="status-pending">(leave requested)</span>' : ""}</td><td>${escAttr(r.studentEmail || "")}</td><td>${sectionMap.get(r.sectionId) || ""}</td><td>
-          <button class="secondary" data-edit-enrollment="${r.id}" data-uid="${r.studentUID}" data-raw="${escAttr(r.studentName || "")}">Edit name</button>
-          ${pending ? `<button data-approve-enrollment="${r.id}" title="Approve this student's join request">Approve</button>` : ""}
-          ${canViewAsStudent ? `<button class="secondary" data-view-as="${r.studentUID}" data-vemail="${escAttr(r.studentEmail || "")}" data-vname="${escAttr(r.studentName || "")}" title="Open this student's page (read-only)">View as</button>` : ""}
-          ${r.leaveRequested && !pending ? `<button class="secondary" data-decline-leave="${r.id}" title="Keep this student in the class and clear their leave request">Keep in class</button>` : ""}
-          <button class="danger icon" data-remove-enrollment="${r.id}" data-leave-requested="${!!r.leaveRequested}" title="${pending ? "Reject join request" : "Remove"}" aria-label="Remove enrollment">×</button>
+  const renderEnrolledRow = (r, n) => { const pending = r.status === "pending"; return `<tr><td>${n}</td><td id="enroll-name-${escAttr(r.id)}">${escAttr(displayStudentName(r.studentName))}${pending ? ' <span class="status-pending">(pending approval)</span>' : ""}${r.leaveRequested ? ' <span class="status-pending">(leave requested)</span>' : ""}</td><td>${escAttr(r.studentEmail || "")}</td><td>${escAttr(sectionMap.get(r.sectionId) || "")}</td><td>
+          <button class="secondary" data-edit-enrollment="${escAttr(r.id)}" data-uid="${escAttr(r.studentUID)}" data-raw="${escAttr(r.studentName || "")}">Edit name</button>
+          ${pending ? `<button data-approve-enrollment="${escAttr(r.id)}" title="Approve this student's join request">Approve</button>` : ""}
+          ${canViewAsStudent ? `<button class="secondary" data-view-as="${escAttr(r.studentUID)}" data-vemail="${escAttr(r.studentEmail || "")}" data-vname="${escAttr(r.studentName || "")}" title="Open this student's page (read-only)">View as</button>` : ""}
+          ${r.leaveRequested && !pending ? `<button class="secondary" data-decline-leave="${escAttr(r.id)}" title="Keep this student in the class and clear their leave request">Keep in class</button>` : ""}
+          <button class="danger icon" data-remove-enrollment="${escAttr(r.id)}" data-leave-requested="${!!r.leaveRequested}" title="${pending ? "Reject join request" : "Remove"}" aria-label="Remove enrollment">×</button>
         </td></tr>`; };
 
   // Arrange like the real Class Record: per section, a MALE block then a
@@ -2376,7 +2390,7 @@ async function openEnrolled(onlySectionId) {
       r.rosterIndex = idx;
       r.gender = idx >= 0 ? roster[idx].gender : "";
     });
-    const prefix = multiSection ? `${sectionMap.get(sectionId) || ""} — ` : "";
+    const prefix = multiSection ? `${escAttr(sectionMap.get(sectionId) || "")} — ` : "";
     const groups = [
       ["MALE", sectionRows.filter((r) => r.gender === "Male").sort((a, b) => a.rosterIndex - b.rosterIndex)],
       ["FEMALE", sectionRows.filter((r) => r.gender === "Female").sort((a, b) => a.rosterIndex - b.rosterIndex)],
@@ -2392,7 +2406,7 @@ async function openEnrolled(onlySectionId) {
   // Flat list = that section's roster has no Male/Female set yet. Say so,
   // so the missing MALE/FEMALE blocks don't look like a bug.
   const genderNote = ungenderedSections.length === 0 ? "" : `
-    <p class="muted">Tip: set Male/Female for each name in <strong>Set Roster</strong>${multiSection ? ` (${ungenderedSections.join(", ")})` : ""} to arrange this list like the Class Record (MALE block, then FEMALE).</p>`;
+    <p class="muted">Tip: set Male/Female for each name in <strong>Set Roster</strong>${multiSection ? ` (${escAttr(ungenderedSections.join(", "))})` : ""} to arrange this list like the Class Record (MALE block, then FEMALE).</p>`;
 
   list.innerHTML = masterListLinkControl + (rows.length
     ? `${genderNote}<table class="records-grid"><thead><tr><th>#</th><th>Name</th><th>Gmail</th><th>Section</th><th></th></tr></thead><tbody>
@@ -2453,7 +2467,7 @@ async function openEnrolled(onlySectionId) {
       const enrollmentId = b.dataset.editEnrollment;
       const cell = el(`enroll-name-${enrollmentId}`);
       const current = b.dataset.raw;
-      cell.innerHTML = `<input id="edit-enroll-${enrollmentId}" value="${escAttr(current)}" style="margin-bottom:0;" />`;
+      cell.innerHTML = `<input id="edit-enroll-${escAttr(enrollmentId)}" value="${escAttr(current)}" style="margin-bottom:0;" />`;
       const input = el(`edit-enroll-${enrollmentId}`);
       input.focus();
       input.select();
@@ -2581,7 +2595,7 @@ async function openSection(sectionId) {
   if (rosterPreviewNames.length > 0) renderRosterPreview();
 
   show("view-section");
-  loadAssignments();
+  const done = loadAssignments();
 
   // Fired off without blocking the section from opening - invites/master-list
   // reads are extra round-trips on top of the section doc itself, and
@@ -2598,6 +2612,7 @@ async function openSection(sectionId) {
       if (state.sectionId !== sectionId) return;
       el("add-student-panel").innerHTML = `<p class="muted">Couldn't load: ${err.message}</p>`;
     });
+  return { done };
 }
 
 // ---------- managed, reorderable topics (per section) ----------
@@ -2608,7 +2623,6 @@ async function openSection(sectionId) {
 // collection and no firestore.rules change - a section update is already
 // owner-scoped.
 // Student-controlled values: only http(s) links become <a href>, only data:image/ becomes <img src>.
-function isHttpUrl(u) { return /^https?:\/\//i.test(String(u || "").trim()); }
 function isImageDataUrl(u) { return /^data:image\//i.test(String(u || "")); }
 
 // Options for a topic <select>: a "no topic" default, every managed topic,
@@ -2720,9 +2734,9 @@ function renderActivitiesSummary(assignments) {
       <tr class="gender-group"><td colspan="3">${label}</td></tr>
       ${items.map((a) => `
         <tr>
-          <td>${a.title}</td>
-          <td>${a.totalPoints}</td>
-          <td>${a.dueDate || "—"}</td>
+          <td>${escAttr(a.title)}</td>
+          <td>${escAttr(a.totalPoints)}</td>
+          <td>${escAttr(a.dueDate || "—")}</td>
         </tr>`).join("")}`)
     .join("");
   container.innerHTML = `
@@ -2840,7 +2854,7 @@ async function renderActivityScores(assignments, sectionId) {
     let earned = 0, possible = 0, missing = 0;
     const cells = ordered.map((a) => {
       const sub = subsByAssignment.get(a.id).get(s.studentUID);
-      const attrs = `class="score-cell" data-score-assignment="${a.id}" data-score-student="${escAttr(s.studentName || "")}" title="Open ${escAttr(a.title)}"`;
+      const attrs = `class="score-cell" data-score-assignment="${escAttr(a.id)}" data-score-student="${escAttr(s.studentName || "")}" title="Open ${escAttr(a.title)}"`;
       if (!sub) { missing++; return `<td ${attrs}><span class="muted">—</span></td>`; }
       if (sub.status === "published") {
         const score = Number(sub.finalGrade?.score) || 0;
@@ -2848,18 +2862,18 @@ async function renderActivityScores(assignments, sectionId) {
         possible += Number(a.totalPoints) || 0;
         const note = penaltyNote(a.totalPoints, sub.returnCount);
         return note
-          ? `<td class="score-cell" data-score-assignment="${a.id}" data-score-student="${escAttr(s.studentName || "")}" title="${escAttr(note)}">${score}/${a.totalPoints}*</td>`
-          : `<td ${attrs}>${score}/${a.totalPoints}</td>`;
+          ? `<td class="score-cell" data-score-assignment="${escAttr(a.id)}" data-score-student="${escAttr(s.studentName || "")}" title="${escAttr(note)}">${score}/${escAttr(a.totalPoints)}*</td>`
+          : `<td ${attrs}>${score}/${escAttr(a.totalPoints)}</td>`;
       }
       const label = STATUS_LABELS[sub.status] || sub.status;
-      return `<td ${attrs}><span class="status-${sub.status === "returned" ? "returned" : "pending"}">${label}</span></td>`;
+      return `<td ${attrs}><span class="status-${sub.status === "returned" ? "returned" : "pending"}">${escAttr(label)}</span></td>`;
     }).join("");
     const scores = s.manualScores || {};
     const examCells = MANUAL_EXAMS.map((ex) => {
       const v = scores[ex.key];
       if (v != null && examMax[ex.key] != null) { earned += Number(v); possible += Number(examMax[ex.key]); }
       return `<td class="manual-cell"><input type="number" min="0" step="any" inputmode="decimal" class="manual-score"
-        data-exam="${ex.key}" data-enrollment="${s.enrollmentId}" value="${v ?? ""}"
+        data-exam="${ex.key}" data-enrollment="${escAttr(s.enrollmentId)}" value="${escAttr(v ?? "")}"
         aria-label="${ex.label} score" /></td>`;
     }).join("");
     const total = possible ? `${roundPts(earned)}/${roundPts(possible)}` : "—";
@@ -2893,10 +2907,10 @@ async function renderActivityScores(assignments, sectionId) {
             ${groups.map((g) => `<th colspan="${g.items.length}">${g.label}</th>`).join("")}
             <th colspan="${MANUAL_EXAMS.length}">Exams (manual)</th>
             <th rowspan="2">Total</th><th rowspan="2">Missing</th></tr>
-          <tr>${ordered.map((a) => `<th><button type="button" class="link-button" data-score-assignment="${a.id}" title="Open ${escAttr(a.title)}">${escAttr(a.title)}</button><br><span class="muted">${a.totalPoints} pts</span></th>`).join("")}
+          <tr>${ordered.map((a) => `<th><button type="button" class="link-button" data-score-assignment="${escAttr(a.id)}" title="Open ${escAttr(a.title)}">${escAttr(a.title)}</button><br><span class="muted">${escAttr(a.totalPoints)} pts</span></th>`).join("")}
             ${MANUAL_EXAMS.map((ex) => `<th>${ex.label}<br><label class="muted manual-max-label">max
               <input type="number" min="0" step="any" inputmode="decimal" class="manual-score manual-max" data-exam-max="${ex.key}"
-                value="${examMax[ex.key] ?? ""}" placeholder="pts" aria-label="${ex.label} max points" /></label></th>`).join("")}</tr>
+                value="${escAttr(examMax[ex.key] ?? "")}" placeholder="pts" aria-label="${ex.label} max points" /></label></th>`).join("")}</tr>
         </thead>
         <tbody>${bodyRows}</tbody>
       </table>
@@ -3123,10 +3137,10 @@ function wireExamImport({ box, students, roster, sectionId, examMax, rerender })
           <thead><tr><th>Name in Excel</th><th>Student in class</th><th>Score</th></tr></thead>
           <tbody>${rows.map((r) => {
             const old = r.student?.manualScores?.[key];
-            const change = r.student && old != null && old !== r.score ? ` <span class="muted">(was ${old})</span>` : "";
+            const change = r.student && old != null && old !== r.score ? ` <span class="muted">(was ${escAttr(old)})</span>` : "";
             return `<tr${r.problem ? ' class="import-problem"' : ""}><td>${escAttr(r.name)}</td>
               <td>${r.student ? escAttr(displayStudentName(r.student.studentName)) : ""}${r.problem ? ` <span class="status-returned">&#9888; ${r.problem}</span>` : ""}</td>
-              <td>${r.score}${change}</td></tr>`;
+              <td>${escAttr(r.score)}${change}</td></tr>`;
           }).join("")}</tbody>
         </table>
       </div>
@@ -3213,7 +3227,7 @@ async function loadAssignments() {
   backfillAssignmentVersions(state.sectionId, snap.docs.map((d) => d.id)); // not awaited - background, once per section
   // Materials aren't graded activities - keep them out of the Written/
   // Performance points overview.
-  renderActivitiesSummary(snap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.type !== "material"));
+  renderActivitiesSummary(snap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((a) => a.type !== "material"));
   const list = el("assignments-list");
   list.innerHTML = "";
   const assignmentTitles = new Map(); // id -> title, for the delete-confirm prompt below
@@ -3262,15 +3276,15 @@ async function loadAssignments() {
     const isQuiz = !isMaterial && a.allowedFileTypes === "quiz";
     const printUrl = toPrintUrl(a.instructionsLink);
     const links = [
-      a.instructionsLink ? `<a class="chip chip-link" href="${escAttr(a.instructionsLink)}" target="_blank" rel="noopener">${isMaterial ? "Material file" : "Instructions file"}</a>` : "",
+      isHttpUrl(a.instructionsLink) ? `<a class="chip chip-link" href="${escAttr(a.instructionsLink)}" target="_blank" rel="noopener">${isMaterial ? "Material file" : "Instructions file"}</a>` : "",
       printUrl ? `<a class="chip chip-link" href="${escAttr(printUrl)}" target="_blank" rel="noopener" title="Opens a print-ready view. Click the printer icon or press Ctrl+P.">&#128424; Print</a>` : "",
-      !isMaterial && a.uploadFolderLink ? `<a class="chip chip-link" href="${escAttr(a.uploadFolderLink)}" target="_blank" rel="noopener">Upload folder</a>` : "",
+      !isMaterial && isHttpUrl(a.uploadFolderLink) ? `<a class="chip chip-link" href="${escAttr(a.uploadFolderLink)}" target="_blank" rel="noopener">Upload folder</a>` : "",
     ].join("");
     const meta = isMaterial
       ? "Reading material · not graded"
       : [a.dueDate ? `Due ${escAttr(a.dueDate)}` : "No due date",
          a.totalPoints !== undefined && a.totalPoints !== "" ? `${escAttr(a.totalPoints)} pts` : "",
-         isQuiz ? `${quizSizeLabel(a)} · ${a.quiz?.secondsPerItem || 60}s each`
+         isQuiz ? `${quizSizeLabel(a)} · ${escAttr(a.quiz?.secondsPerItem || 60)}s each`
            : a.allowedFileTypes ? escAttr(a.allowedFileTypes) : ""].filter(Boolean).join(" · ");
     return `
       <div class="assign-row">
@@ -3278,21 +3292,21 @@ async function loadAssignments() {
           <div class="assign-title">
             <span class="chip ${isMaterial ? "chip-material" : "chip-todo"}">${isMaterial ? "&#128196; Material" : isQuiz ? "&#128221; Quiz" : "&#9998; Assignment"}</span>
             <strong>${escAttr(a.title || "(untitled)")}</strong>
-            ${isMaterial ? "" : `<span data-assign-pending="${d.id}"></span>`}
+            ${isMaterial ? "" : `<span data-assign-pending="${escAttr(d.id)}"></span>`}
           </div>
           <div class="muted assign-meta">${meta}</div>
           ${a.instructions ? `<p class="muted assign-desc">${escAttr(a.instructions)}</p>` : ""}
           ${links ? `<div class="assign-links">${links}</div>` : ""}
         </div>
         <div class="assign-actions">
-          <button type="button" data-open="${d.id}">${isMaterial ? "Open" : isQuiz ? "Open results" : "Open submissions"}</button>
+          <button type="button" data-open="${escAttr(d.id)}">${isMaterial ? "Open" : isQuiz ? "Open results" : "Open submissions"}</button>
           <details class="menu">
             <summary aria-label="More actions" title="More actions">&#8943;</summary>
             <div class="menu-panel">
-              <button type="button" data-share="${d.id}">&#128227; Share to group</button>
-              <button type="button" data-copy="${d.id}">&#10697; Copy announcement</button>
-              <button type="button" data-email-class="${d.id}">&#9993; Email class (Gmail)</button>
-              <button type="button" class="menu-danger" data-delete-assignment="${d.id}">Delete ${isMaterial ? "material" : isQuiz ? "quiz" : "assignment"}</button>
+              <button type="button" data-share="${escAttr(d.id)}">&#128227; Share to group</button>
+              <button type="button" data-copy="${escAttr(d.id)}">&#10697; Copy announcement</button>
+              <button type="button" data-email-class="${escAttr(d.id)}">&#9993; Email class (Gmail)</button>
+              <button type="button" class="menu-danger" data-delete-assignment="${escAttr(d.id)}">Delete ${isMaterial ? "material" : isQuiz ? "quiz" : "assignment"}</button>
             </div>
           </details>
         </div>
@@ -3607,14 +3621,14 @@ function quizItemEditorHtml(it, i) {
   if (it.type === "mc") {
     answerHtml = `<div class="muted">Choices - tick the correct one:</div>` + (it.choices || ["", "", "", ""]).map((c, ci) => `
       <div class="qb-choice">
-        <input type="radio" name="qb-ans-${it.id}" data-f="mc-answer" value="${ci}" ${Number(it.answer) === ci ? "checked" : ""} title="Correct answer" />
+        <input type="radio" name="qb-ans-${escAttr(it.id)}" data-f="mc-answer" value="${ci}" ${Number(it.answer) === ci ? "checked" : ""} title="Correct answer" />
         <span class="qb-letter">${"ABCD"[ci]}</span>
         <input data-f="choice" data-c="${ci}" value="${escAttr(c)}" placeholder="Choice ${"ABCD"[ci]}" />
       </div>`).join("") + lengthWarnHtml(it);
   } else if (it.type === "tf") {
     answerHtml = `<div class="qb-tf muted">Answer:
-      <label class="qb-check"><input type="radio" name="qb-ans-${it.id}" data-f="tf-answer" value="true" ${it.answer === true ? "checked" : ""} /> True</label>
-      <label class="qb-check"><input type="radio" name="qb-ans-${it.id}" data-f="tf-answer" value="false" ${it.answer === false ? "checked" : ""} /> False</label></div>`;
+      <label class="qb-check"><input type="radio" name="qb-ans-${escAttr(it.id)}" data-f="tf-answer" value="true" ${it.answer === true ? "checked" : ""} /> True</label>
+      <label class="qb-check"><input type="radio" name="qb-ans-${escAttr(it.id)}" data-f="tf-answer" value="false" ${it.answer === false ? "checked" : ""} /> False</label></div>`;
   } else {
     answerHtml = `<label>Accepted answers (separate alternates with ; - spelling of spaces, capitals and dashes doesn't matter)</label>
       <input data-f="accepted" value="${escAttr((it.answer || []).join("; "))}" placeholder="e.g. CPU; central processing unit" />`;
@@ -3872,8 +3886,8 @@ function renderBulkDueList(docs) {
     const a = d.data();
     const comp = a.component === "performance" ? "Performance Task" : "Written";
     return `<label style="display:flex; align-items:center; gap:0.4rem; font-weight:normal;">
-      <input type="checkbox" class="bulk-due-cb" value="${d.id}" style="width:auto;" />
-      ${escAttr(a.title)} <span class="muted">(${comp}${a.dueDate ? ` — due ${a.dueDate}` : ""})</span>
+      <input type="checkbox" class="bulk-due-cb" value="${escAttr(d.id)}" style="width:auto;" />
+      ${escAttr(a.title)} <span class="muted">(${comp}${a.dueDate ? ` — due ${escAttr(a.dueDate)}` : ""})</span>
     </label>`;
   }).join("");
 }
@@ -3969,10 +3983,10 @@ function renderAssignmentContext(a) {
         ${nothingToShow ? '<p class="muted">No instructions or rubric reference set for this assignment.</p>' : ""}
         ${a.instructions ? `<p class="instructions-text">${escAttr(a.instructions)}</p>` : ""}
         ${embedBlockFor(instructionsLink, { label: "Instructions file" })}
-        ${a.uploadFolderLink ? `<div class="muted"><a href="${a.uploadFolderLink}" target="_blank" rel="noopener">Upload folder</a>${openInChromeButton(a.uploadFolderLink)}</div>` : ""}
+        ${isHttpUrl(a.uploadFolderLink) ? `<div class="muted"><a href="${escAttr(a.uploadFolderLink)}" target="_blank" rel="noopener">Upload folder</a>${openInChromeButton(a.uploadFolderLink)}</div>` : ""}
         ${a.rubricReferenceLink ? `
           <label style="margin-top:0.75rem;">Rubric reference</label>
-          ${embedBlockFor(a.rubricReferenceLink, { label: a.rubricReferenceLink })}` : ""}
+          ${embedBlockFor(a.rubricReferenceLink, { label: escAttr(a.rubricReferenceLink) })}` : ""}
       </div>
     </details>`;
 }
@@ -4043,7 +4057,7 @@ async function openAssignment(assignmentId) {
   } else {
     el("submission-filter").classList.remove("hidden");
     el("submission-filter-label").classList.remove("hidden");
-    loadSubmissions();
+    return { done: loadSubmissions() };
   }
 }
 
@@ -4109,7 +4123,7 @@ function renderScoresSummary(submissions, totalPoints) {
       <summary><strong>Scores summary (${graded.length} graded)</strong></summary>
       <table class="records-grid" style="margin-top:0.75rem;">
         <thead><tr><th>Name</th><th>Score</th></tr></thead>
-        <tbody>${graded.map((s) => `<tr><td>${escAttr(displayStudentName(s.studentName))}</td><td>${s.finalGrade?.score ?? "—"}/${totalPoints ?? "—"}${s.returnCount > 0 ? ` <span class="muted">(max ${maxAfterReturns(totalPoints, s.returnCount)})</span>` : ""}</td></tr>`).join("")}</tbody>
+        <tbody>${graded.map((s) => `<tr><td>${escAttr(displayStudentName(s.studentName))}</td><td>${escAttr(s.finalGrade?.score ?? "—")}/${escAttr(totalPoints ?? "—")}${s.returnCount > 0 ? ` <span class="muted">(max ${maxAfterReturns(totalPoints, s.returnCount)})</span>` : ""}</td></tr>`).join("")}</tbody>
       </table>
     </details>`;
 }
@@ -4603,14 +4617,14 @@ function renderImagesGallery(submissions, assignmentTitle, context) {
         <strong>Accomplishment report</strong>
         <p class="muted" style="margin-top:0.25rem;">For DepEd modular/work-from-home activity documentation.</p>
         <label>Report title</label>
-        <input id="report-title" value="${assignmentTitle}" />
+        <input id="report-title" value="${escAttr(assignmentTitle)}" />
         <label>Date(s) covered</label>
         <div style="display:flex; gap:0.5rem;">
           <input type="date" id="report-date-from" />
           <input type="date" id="report-date-to" />
         </div>
         <label>Activity description</label>
-        <textarea id="report-description" rows="3">${defaultDescription}</textarea>
+        <textarea id="report-description" rows="3">${escAttr(defaultDescription)}</textarea>
         <div style="margin-top:0.75rem;">
           <canvas id="collage-preview" class="collage-preview"></canvas>
         </div>
@@ -4716,7 +4730,7 @@ function renderPhotosDropdown(list) {
   }
   dropdown.innerHTML = list.map((p, i) => `
     <div class="notif-item" style="display:flex; align-items:center; justify-content:space-between; gap:0.5rem;">
-      <span>${p.title} <span class="muted">(${p.subjectName} &rsaquo; ${p.sectionName}) — ${p.total} photo${p.total > 1 ? "s" : ""}</span></span>
+      <span>${escAttr(p.title)} <span class="muted">(${escAttr(p.subjectName)} &rsaquo; ${escAttr(p.sectionName)}) — ${p.total} photo${p.total > 1 ? "s" : ""}</span></span>
       <span style="flex-shrink:0; display:flex; gap:0.35rem;">
         <button type="button" class="secondary" data-zip-index="${i}">ZIP</button>
         <button type="button" class="secondary" data-free-index="${i}" disabled title="Download this ZIP first, then remove the photos of graded work to free database space">Free up space</button>
@@ -4794,7 +4808,7 @@ async function loadSubmissions(opts = {}) {
   const aDoc = memo.aDoc;
   const ownedDocs = snap.docs.filter((d) => ownedByViewAs(d.data()));
   renderScoresSummary(ownedDocs.map((d) => d.data()), aDoc.data()?.totalPoints);
-  renderImagesGallery(ownedDocs.map((d) => ({ id: d.id, ...d.data() })), aDoc.data()?.title || "submissions", {
+  renderImagesGallery(ownedDocs.map((d) => ({ ...d.data(), id: d.id })), aDoc.data()?.title || "submissions", {
     assignmentId: state.assignmentId,
     sectionId: aDoc.data()?.sectionId,
     subjectName: state.subjectName,
@@ -4901,7 +4915,7 @@ async function loadSubmissions(opts = {}) {
       outPane.classList.remove("hidden");
       outPane.textContent = "Running...";
       try {
-        const stdin = rowEl.querySelector(`[data-teacher-stdin="${b.dataset.runCode}"]`)?.value || "";
+        const stdin = rowEl.querySelector(`[data-teacher-stdin="${CSS.escape(b.dataset.runCode)}"]`)?.value || "";
         const { output } = await runCode(runLang, codeEl.textContent, stdin ? stdin.replace(/\s*$/, "\n") : "");
         outPane.textContent = output;
       } catch (err) {
@@ -5004,7 +5018,7 @@ async function loadQuizReviewData(assignmentId, a, ownedDocs, memo = null) {
   // Without the questions nothing can be scored (never pre-fill a 0).
   const key = loaded && keySnap?.exists() ? keySnap.data().answers : null;
   const attempts = new Map();
-  (attemptsSnap?.docs || []).forEach((d) => attempts.set(d.data().studentUID, { id: d.id, ...d.data() }));
+  (attemptsSnap?.docs || []).forEach((d) => attempts.set(d.data().studentUID, { ...d.data(), id: d.id }));
   const questions = loaded || [];
   const assignment = { ...a, quiz: { ...a.quiz, questions } };
   const drawCount = a.quiz?.drawCount && a.quiz.drawCount < questions.length ? a.quiz.drawCount : 0;
@@ -5017,12 +5031,12 @@ async function loadQuizReviewData(assignmentId, a, ownedDocs, memo = null) {
   const unfinishedCard = document.createElement("div");
   unfinishedCard.className = "card";
   unfinishedCard.innerHTML = `
-    <strong>Quiz</strong> <span class="muted">${drawCount ? `Bank: ${questions.length} items · each student gets ${drawCount}` : `${questions.length} items`} · ${formatDuration(quizTimeLimitSeconds(perStudent, a.quiz?.secondsPerItem) * 1000)} time limit</span>
+    <strong>Quiz</strong> <span class="muted">${drawCount ? `Bank: ${questions.length} items · each student gets ${escAttr(drawCount)}` : `${questions.length} items`} · ${formatDuration(quizTimeLimitSeconds(perStudent, a.quiz?.secondsPerItem) * 1000)} time limit</span>
     ${key ? "" : `<p class="status-pending">${loaded ? "Answer key not found" : "Couldn't load the questions (press Refresh)"} - auto-check is off; grade by hand.</p>`}
     ${unfinished.length ? `<div style="margin-top:0.5rem;"><div class="muted">Started but not submitted (may still be taking it):</div>
       ${unfinished.map((t) => `<div class="quiz-unfinished">${escAttr(displayStudentName(t.studentName || t.studentUID))}
         <span class="muted">started ${t.startedAt?.toDate ? t.startedAt.toDate().toLocaleString() : ""}</span>
-        <button type="button" class="secondary" data-quiz-reset-attempt="${t.id}">Allow retake</button></div>`).join("")}</div>` : ""}`;
+        <button type="button" class="secondary" data-quiz-reset-attempt="${escAttr(t.id)}">Allow retake</button></div>`).join("")}</div>` : ""}`;
   return { key, attempts, questions, assignment, overrides: new Map(), unfinishedCard };
 }
 
@@ -5030,7 +5044,7 @@ async function loadQuizReviewData(assignmentId, a, ownedDocs, memo = null) {
 function quizSizeLabel(a) {
   const n = quizCount(a);
   const d = a.quiz?.drawCount;
-  const size = d && d < n ? `${n}-item bank · ${d} each` : `${n} items`;
+  const size = d && d < n ? `${escAttr(n)}-item bank · ${escAttr(d)} each` : `${escAttr(n)} items`;
   return a.quiz?.requireApp ? `${size} · 📱 app required on Android` : size;
 }
 
@@ -5092,7 +5106,7 @@ function quizResultHtml(submissionId, s, a, quiz) {
   const rows = questions.map((q) => {
     const ok = perItem[q.id];
     const acceptBox = q.type === "id" && s.quizAnswers?.[q.id] && (!ok || overrides[q.id])
-      ? ` <label class="qb-check"><input type="checkbox" data-quiz-accept="${escAttr(submissionId)}" data-qid="${q.id}" ${overrides[q.id] ? "checked" : ""} /> Accept</label>`
+      ? ` <label class="qb-check"><input type="checkbox" data-quiz-accept="${escAttr(submissionId)}" data-qid="${escAttr(q.id)}" ${overrides[q.id] ? "checked" : ""} /> Accept</label>`
       : "";
     return `<li class="${ok ? "quiz-ok" : "quiz-wrong"}">
       <span class="quiz-mark">${ok ? "&#10003;" : "&#10007;"}</span> ${escAttr(q.prompt)}
@@ -5213,7 +5227,7 @@ async function renderPreviousAttempts(submissionId, assignmentId, a) {
             : `<div class="muted">(no work saved)</div>`;
       return `<div class="card" style="margin-bottom:0.5rem;">
         <strong>Attempt ${attempts.length - i}</strong> <span class="muted">returned ${when}</span>
-        <div class="muted">Returned with: ${att.score ?? "—"}${att.feedback ? " · " + escAttr(att.feedback) : ""}</div>
+        <div class="muted">Returned with: ${escAttr(att.score ?? "—")}${att.feedback ? " · " + escAttr(att.feedback) : ""}</div>
         ${work}
       </div>`;
     }).join("");
@@ -5260,14 +5274,16 @@ async function openReview(submissionId) {
   const rubricBlock = a.rubricReferenceLink
     ? `<label>Your rubric (reference)</label>
        ${rubricEmbedUrl
-         ? `<iframe src="${rubricEmbedUrl}" class="submission-preview"></iframe>`
-         : `<div class="muted"><a href="${a.rubricReferenceLink}" target="_blank" rel="noopener">${a.rubricReferenceLink}</a></div>`}`
+         ? `<iframe src="${escAttr(rubricEmbedUrl)}" class="submission-preview"></iframe>`
+         : isHttpUrl(a.rubricReferenceLink)
+         ? `<div class="muted"><a href="${escAttr(a.rubricReferenceLink)}" target="_blank" rel="noopener">${escAttr(a.rubricReferenceLink)}</a></div>`
+         : `<div class="muted">${escAttr(a.rubricReferenceLink)}</div>`}`
     : "";
 
   container.innerHTML = `
     <div class="card">
       ${rubricBlock}
-      <label>Score (out of ${a.totalPoints})</label>
+      <label>Score (out of ${escAttr(a.totalPoints)})</label>
       ${capNote ? `<div class="status-returned" data-cap-note style="margin-bottom:0.3rem;">${capNote}</div>` : ""}
       <input type="number" id="score-${escAttr(submissionId)}" min="0" max="${cap}" value="${draftScore}" />
       <label>Feedback</label>
@@ -5574,8 +5590,8 @@ function renderDuplicateReview() {
     <p class="muted">These look like they might already be on the list under a different spelling - review before adding:</p>
     ${pendingDuplicateReview.map((p, i) => `
       <div class="card">
-        <p>New: <strong>${p.name}</strong></p>
-        <p class="muted">Looks like: <strong>${p.matchedExisting}</strong> (already in the list)</p>
+        <p>New: <strong>${escAttr(p.name)}</strong></p>
+        <p class="muted">Looks like: <strong>${escAttr(p.matchedExisting)}</strong> (already in the list)</p>
         <button type="button" class="secondary" data-dup-add="${i}">Add anyway (different person)</button>
         <button type="button" data-dup-skip="${i}">Skip (same person)</button>
       </div>`).join("")}`;
@@ -5615,14 +5631,14 @@ async function openQuizzes() {
     ]);
     const subjects = new Map(subjectsSnap.docs.map((d) => [d.id, d.data()]));
     const sections = sectionsSnap.docs
-      .map((d) => ({ id: d.id, ...d.data() }))
+      .map((d) => ({ ...d.data(), id: d.id }))
       .filter((sec) => subjects.has(sec.subjectId) && !subjects.get(sec.subjectId).archived)
       .sort((x, y) => (subjects.get(x.subjectId).name || "").localeCompare(subjects.get(y.subjectId).name || "")
         || (x.sectionName || "").localeCompare(y.sectionName || ""));
     const sectionById = new Map(sections.map((sec) => [sec.id, sec]));
 
     el("quiz-new-section").innerHTML = sections.length
-      ? sections.map((sec) => `<option value="${sec.id}">${escAttr(subjects.get(sec.subjectId).name || "")} · ${escAttr(sec.sectionName || "")}</option>`).join("")
+      ? sections.map((sec) => `<option value="${escAttr(sec.id)}">${escAttr(subjects.get(sec.subjectId).name || "")} · ${escAttr(sec.sectionName || "")}</option>`).join("")
       : '<option value="">No classes yet - add a subject and section first</option>';
     el("quiz-new-go").disabled = sections.length === 0;
 
@@ -5644,7 +5660,7 @@ async function openQuizzes() {
         <strong>${escAttr(subjects.get(sec.subjectId).name || "")}</strong> <span class="muted">· ${escAttr(sec.sectionName || "")}</span>
         ${bySection.get(sec.id).map((d) => {
           const a = d.data();
-          const meta = [quizSizeLabel(a), `${a.quiz?.secondsPerItem || 60}s each`,
+          const meta = [quizSizeLabel(a), `${escAttr(a.quiz?.secondsPerItem || 60)}s each`,
             a.dueDate ? `Due ${escAttr(a.dueDate)}` : "No due date"].join(" · ");
           return `<div class="assign-row">
             <div class="assign-main">
@@ -5654,8 +5670,8 @@ async function openQuizzes() {
               <div class="muted assign-meta">${meta}</div>
             </div>
             <div class="assign-actions">
-              <button type="button" data-quiz-open="${d.id}" data-subject="${sec.subjectId}" data-section="${sec.id}">Open results</button>
-              <button type="button" class="secondary" data-quiz-remove="${d.id}" data-section="${sec.id}" data-title="${escAttr(a.title || "")}">Remove</button>
+              <button type="button" data-quiz-open="${escAttr(d.id)}" data-subject="${escAttr(sec.subjectId)}" data-section="${escAttr(sec.id)}">Open results</button>
+              <button type="button" class="secondary" data-quiz-remove="${escAttr(d.id)}" data-section="${escAttr(sec.id)}" data-title="${escAttr(a.title || "")}">Remove</button>
             </div>
           </div>`;
         }).join("")}
@@ -5690,6 +5706,7 @@ async function openQuizzes() {
   } catch (err) {
     console.error("quizzes tab failed:", err);
     host.innerHTML = '<p class="muted">Couldn\'t load your quizzes right now - try Refresh.</p>';
+    return { done: err };
   }
 }
 
@@ -5708,7 +5725,7 @@ el("quiz-new-go").addEventListener("click", async () => {
 
 async function openMasterLists() {
   show("view-master-lists");
-  loadMasterLists();
+  return { done: loadMasterLists() };
 }
 el("toggle-master-lists").addEventListener("click", openMasterLists);
 el("back-from-master-lists").addEventListener("click", () => { show("view-subjects"); loadSubjects(); });
@@ -5813,17 +5830,17 @@ async function loadMasterLists() {
   container.innerHTML = lists.length
     ? lists.map((l) => `
       <div class="card">
-        <strong id="master-list-name-${l.id}">${l.name}</strong>
+        <strong id="master-list-name-${escAttr(l.id)}">${escAttr(l.name)}</strong>
         <span class="muted"> — ${l.students.length} student${l.students.length === 1 ? "" : "s"}</span>
-        <div id="master-list-name-edit-${l.id}"></div>
+        <div id="master-list-name-edit-${escAttr(l.id)}"></div>
         <div style="margin-top:0.5rem;">
-          <button class="secondary" data-edit-master-list-name="${l.id}">Rename</button>
-          <button class="secondary" data-toggle-master-list-students="${l.id}">View / Edit students</button>
-          <button class="secondary" data-refresh-master-list="${l.id}">Refresh names</button>
-          <button class="secondary" data-dedupe-master-list="${l.id}">Remove duplicates</button>
-          <button class="danger icon" data-delete-master-list="${l.id}" title="Delete list" aria-label="Delete list">×</button>
+          <button class="secondary" data-edit-master-list-name="${escAttr(l.id)}">Rename</button>
+          <button class="secondary" data-toggle-master-list-students="${escAttr(l.id)}">View / Edit students</button>
+          <button class="secondary" data-refresh-master-list="${escAttr(l.id)}">Refresh names</button>
+          <button class="secondary" data-dedupe-master-list="${escAttr(l.id)}">Remove duplicates</button>
+          <button class="danger icon" data-delete-master-list="${escAttr(l.id)}" title="Delete list" aria-label="Delete list">×</button>
         </div>
-        <div id="master-list-students-${l.id}"></div>
+        <div id="master-list-students-${escAttr(l.id)}"></div>
       </div>`).join("")
     : '<p class="muted">No saved lists yet.</p>';
 
@@ -5832,7 +5849,7 @@ async function loadMasterLists() {
       const listId = b.dataset.editMasterListName;
       const list = lists.find((l) => l.id === listId);
       const holder = el(`master-list-name-edit-${listId}`);
-      holder.innerHTML = `<input id="master-list-name-input-${listId}" value="${list.name}" style="width:auto; display:inline-block;" /><button data-save-master-list-name>Save</button>`;
+      holder.innerHTML = `<input id="master-list-name-input-${escAttr(listId)}" value="${escAttr(list.name)}" style="width:auto; display:inline-block;" /><button data-save-master-list-name>Save</button>`;
       holder.querySelector("[data-save-master-list-name]").addEventListener("click", async () => {
         const name = el(`master-list-name-input-${listId}`).value.trim();
         if (!name) return;
@@ -5905,11 +5922,11 @@ function renderMasterListStudentsEditor(listId, students) {
         </td></tr>`).join("")}
       </tbody></table>
       <div style="margin-top:0.5rem;">
-        <input id="add-student-name-${listId}" placeholder="Name" style="width:auto; display:inline-block;" />
-        <input id="add-student-email-${listId}" placeholder="Email" style="width:auto; display:inline-block;" />
-        <button type="button" id="add-student-btn-${listId}">+ Add</button>
+        <input id="add-student-name-${escAttr(listId)}" placeholder="Name" style="width:auto; display:inline-block;" />
+        <input id="add-student-email-${escAttr(listId)}" placeholder="Email" style="width:auto; display:inline-block;" />
+        <button type="button" id="add-student-btn-${escAttr(listId)}">+ Add</button>
       </div>
-      <button id="save-master-list-students-${listId}" style="margin-top:0.5rem;">Save changes</button>`;
+      <button id="save-master-list-students-${escAttr(listId)}" style="margin-top:0.5rem;">Save changes</button>`;
 
     el(`add-student-btn-${listId}`).addEventListener("click", () => {
       const name = el(`add-student-name-${listId}`).value.trim().toUpperCase();
@@ -5944,7 +5961,7 @@ function renderMasterListSuspects(listId, groups, removedCount) {
         ${g.map((s, i) => `<tr><td>${i + 1}</td><td>${escAttr(s.name || "")}</td><td>${s.email ? escAttr(s.email) : '<span class="muted">(no email)</span>'}</td><td>
           <button type="button" class="secondary" data-remove-suspect="${gi}|${i}">Remove</button></td></tr>`).join("")}
       </tbody></table>${gi < groups.length - 1 ? '<hr style="margin:0.75rem 0;" />' : ""}`).join("")}
-    <button type="button" id="suspects-done-${listId}" style="margin-top:0.5rem;">Done</button>`;
+    <button type="button" id="suspects-done-${escAttr(listId)}" style="margin-top:0.5rem;">Done</button>`;
 
   container.querySelectorAll("[data-remove-suspect]").forEach((b) =>
     b.addEventListener("click", async () => {
@@ -5967,7 +5984,7 @@ function renderMasterListSuspects(listId, groups, removedCount) {
 // ---------- records (gradebook grid, one section at a time) ----------
 async function openRecords() {
   show("view-records");
-  loadRecords();
+  return { done: loadRecords() };
 }
 el("view-records-btn").addEventListener("click", openRecords);
 
@@ -5987,7 +6004,7 @@ async function loadRecords() {
   const assignSnap = await getDocs(query(collection(db, "assignments"), where("sectionId", "==", state.sectionId)));
   // Materials are read-only reference content with no submissions - never a
   // graded gradebook column, and they must not inflate the "missing" count.
-  const assignments = assignSnap.docs.map((d) => ({ id: d.id, ...d.data() })).filter((a) => a.type !== "material");
+  const assignments = assignSnap.docs.map((d) => ({ ...d.data(), id: d.id })).filter((a) => a.type !== "material");
 
   if (assignments.length === 0) {
     container.innerHTML = `<p class="muted">No assignments yet in this section.</p>`;
@@ -6024,8 +6041,8 @@ async function loadRecords() {
   const examMax = section.manualExams || {};
   const groupHeaderCells = groups.map((g) => `<th colspan="${g.assignments.length}">${g.label}</th>`).join("")
     + `<th colspan="${MANUAL_EXAMS.length}">Exams (manual)</th>`;
-  const titleHeaderCells = orderedAssignments.map((a) => `<th>${a.title}</th>`).join("")
-    + MANUAL_EXAMS.map((ex) => `<th>${ex.label}${examMax[ex.key] != null ? `<br><span class="muted">${examMax[ex.key]} pts</span>` : ""}</th>`).join("");
+  const titleHeaderCells = orderedAssignments.map((a) => `<th>${escAttr(a.title)}</th>`).join("")
+    + MANUAL_EXAMS.map((ex) => `<th>${ex.label}${examMax[ex.key] != null ? `<br><span class="muted">${escAttr(examMax[ex.key])} pts</span>` : ""}</th>`).join("");
 
   // Exact string match misses students whose enrollment name is a
   // reordered/shortened version of the roster name (e.g. enrollment
@@ -6052,17 +6069,17 @@ async function loadRecords() {
       if (sub.status === "published") {
         const note = penaltyNote(a.totalPoints, sub.returnCount);
         return note
-          ? `<td title="${note}">${sub.finalGrade?.score ?? 0}/${a.totalPoints}*</td>`
-          : `<td>${sub.finalGrade?.score ?? 0}/${a.totalPoints}</td>`;
+          ? `<td title="${note}">${escAttr(sub.finalGrade?.score ?? 0)}/${escAttr(a.totalPoints)}*</td>`
+          : `<td>${escAttr(sub.finalGrade?.score ?? 0)}/${escAttr(a.totalPoints)}</td>`;
       }
       return `<td class="status-${escAttr(sub.status)}">${escAttr(sub.status)}</td>`;
     }).join("") + MANUAL_EXAMS.map((ex) => {
       const v = enrollment?.manualScores?.[ex.key];
       if (v == null) return `<td class="muted">—</td>`;
-      return `<td>${v}${examMax[ex.key] != null ? `/${examMax[ex.key]}` : ""}</td>`;
+      return `<td>${escAttr(v)}${examMax[ex.key] != null ? `/${escAttr(examMax[ex.key])}` : ""}</td>`;
     }).join("");
     const missingCell = `<td><span class="status-${missing > 0 ? "returned" : "published"}">${missing}/${orderedAssignments.length}</span></td>`;
-    return `<tr><td>${name}</td>${missingCell}${cells}</tr>`;
+    return `<tr><td>${escAttr(name)}</td>${missingCell}${cells}</tr>`;
   }
 
   // Group rows by gender (matches the real Class Record's MALE/FEMALE
@@ -6100,11 +6117,11 @@ async function loadRecords() {
               <td>
                 <select id="unmatched-select-${i}" style="width:auto; display:inline-block;">
                   <option value="">— pick roster name —</option>
-                  ${unmatchedRosterNames.map((n) => `<option value="${n}">${n}</option>`).join("")}
+                  ${unmatchedRosterNames.map((n) => `<option value="${escAttr(n)}">${escAttr(n)}</option>`).join("")}
                 </select>
                 <input id="unmatched-input-${i}" placeholder="or type name" style="width:auto; display:inline-block;" />
               </td>
-              <td><button class="secondary" data-fix-unmatched="${i}" data-uid="${en.studentUID}">Fix</button></td>
+              <td><button class="secondary" data-fix-unmatched="${i}" data-uid="${escAttr(en.studentUID)}">Fix</button></td>
             </tr>`).join("")}
         </tbody>
       </table>
@@ -6172,49 +6189,73 @@ function show(viewId) {
   } catch {}
 }
 
+// A saved subject/section that was deleted or is no longer ours is normal; these are not.
+const isDbFailure = (err) => ["resource-exhausted", "unavailable", "deadline-exceeded"].includes(err?.code)
+  || /timed out/i.test(err?.message || "");
+
+// Replays the saved view. Throws when it could not load, so the first load and
+// Refresh both report it through showConnectionError.
 async function restoreNavState() {
   let saved;
   try { saved = JSON.parse(sessionStorage.getItem("teacherNavState") || "null"); } catch { saved = null; }
+  // Loads that run on after their view opens, or that show their own message.
+  const loads = [];
+  const track = (opened) => {
+    if (opened?.done) loads.push(Promise.resolve(opened.done).catch((err) => err));
+  };
+  try {
+    await replayView(saved, track);
+  } catch (err) {
+    if (isDbFailure(err)) throw err;
+    show("view-subjects");
+    await loadSubjects();
+    return;
+  }
+  const failed = (await Promise.all(loads)).find((result) => result instanceof Error);
+  if (failed) throw failed;
+}
+
+async function replayView(saved, track) {
   if (saved && saved.view === "view-master-lists") {
-    await openMasterLists();
+    track(await openMasterLists());
     return;
   }
   if (saved && saved.view === "view-quizzes") {
-    await openQuizzes();
+    track(await openQuizzes());
     return;
   }
   if (!saved || saved.view === "view-subjects" || !saved.subjectId) {
     show("view-subjects");
-    await loadSubjects(); // awaited so a real failure reaches guardPage's catch (showConnectionError) instead of silently leaving an empty list
+    await loadSubjects();
     return;
   }
-  try {
-    await openSubject(saved.subjectId);
-    if (saved.view === "view-subject") return;
+  track(await openSubject(saved.subjectId));
+  if (saved.view === "view-subject") return;
 
-    if (saved.view === "view-enrolled" && saved.enrolledBackView === "view-subject") {
-      await openEnrolled();
-      return;
-    }
-
-    if (!saved.sectionId) return; // already showing view-subject from openSubject above
-    await openSection(saved.sectionId);
-    if (saved.view === "view-section") return;
-    if (saved.view === "view-records") { await openRecords(); return; }
-    if (saved.view === "view-enrolled") { await openEnrolled(saved.sectionId); return; }
-    if (saved.view === "view-assignment" && saved.assignmentId) { await openAssignment(saved.assignmentId); return; }
-  } catch {
-    show("view-subjects");
-    loadSubjects();
+  if (saved.view === "view-enrolled" && saved.enrolledBackView === "view-subject") {
+    await openEnrolled();
+    return;
   }
+
+  if (!saved.sectionId) return; // already showing view-subject from openSubject above
+  track(await openSection(saved.sectionId));
+  if (saved.view === "view-section") return;
+  if (saved.view === "view-records") { track(await openRecords()); return; }
+  if (saved.view === "view-enrolled") { await openEnrolled(saved.sectionId); return; }
+  if (saved.view === "view-assignment" && saved.assignmentId) track(await openAssignment(saved.assignmentId));
 }
-el("go-home").addEventListener("click", () => { show("view-subjects"); loadSubjects(); });
+el("go-home").addEventListener("click", () => {
+  show("view-subjects");
+  // Before sign-in resolves there is nothing to query; the first load fills Home.
+  if (currentUser) loadSubjects().catch(showConnectionError);
+});
 
 // In-app refresh: no real-time listeners in this app (see CLAUDE.md), so lists
 // go stale after a student submits/joins. Bust the short read cache and replay
 // whatever view is currently open (restoreNavState reads the saved nav state),
 // so the teacher gets fresh data without a full page reload and stays put.
 el("refresh-data").addEventListener("click", async () => {
+  if (!currentUser) return; // still signing in: the first load is on its way
   const btn = el("refresh-data");
   btn.disabled = true;
   btn.classList.add("spinning");
@@ -6222,8 +6263,9 @@ el("refresh-data").addEventListener("click", async () => {
     invalidateReadCache();
     await refreshNotifications();
     await restoreNavState();
+    document.getElementById("conn-error")?.remove();
   } catch (err) {
-    console.error("Refresh failed:", err);
+    showConnectionError(err);
   } finally {
     btn.disabled = false;
     btn.classList.remove("spinning");
@@ -6365,8 +6407,8 @@ async function loadTeachers() {
   const container = el("teachers-list");
   container.innerHTML = rows.length
     ? `<table class="records-grid"><thead><tr><th>Email</th><th></th></tr></thead><tbody>
-        ${rows.map((t) => `<tr><td>${t.email}</td><td>
-          <button class="danger icon" data-remove-teacher="${t.email}" title="Remove" aria-label="Remove teacher access">×</button>
+        ${rows.map((t) => `<tr><td>${escAttr(t.email)}</td><td>
+          <button class="danger icon" data-remove-teacher="${escAttr(t.email)}" title="Remove" aria-label="Remove teacher access">×</button>
         </td></tr>`).join("")}
       </tbody></table>`
     : '<p class="muted">No other teachers added yet.</p>';
@@ -6410,8 +6452,8 @@ async function renderViewAsPicker() {
   const self = currentUser.email;
   const emails = snap.docs.map((d) => d.data().email).filter((e) => e !== self).sort();
   picker.innerHTML =
-    `<option value="${self}">My Classes</option>` +
-    emails.map((email) => `<option value="${email}">View as: ${email}</option>`).join("");
+    `<option value="${escAttr(self)}">My Classes</option>` +
+    emails.map((email) => `<option value="${escAttr(email)}">View as: ${escAttr(email)}</option>`).join("");
   picker.value = state.viewAsEmail;
   picker.classList.remove("hidden");
 }
@@ -6504,8 +6546,8 @@ function renderOverviewTeachers(teacherRows) {
     const label = t.email === currentUser.email ? "My Classes (you)" : t.email;
     return `<div class="overview-teacher-card">
       <div class="overview-teacher-head">
-        <strong>${label}</strong>
-        <button class="secondary" data-open-teacher="${t.email}">Open</button>
+        <strong>${escAttr(label)}</strong>
+        <button class="secondary" data-open-teacher="${escAttr(t.email)}">Open</button>
       </div>
       <div class="overview-stats">
         <span><b>${t.subjects}</b> subjects</span>
@@ -6539,8 +6581,8 @@ function renderOverviewStudents(studentRows) {
           <td>${i + 1}</td>
           <td>${escAttr(displayStudentName(r.name))}</td>
           <td>${escAttr(r.email || "")}</td>
-          <td>${r.teacher === currentUser.email ? "You" : r.teacher}</td>
-          <td>${r.section}${r.subject ? ` <span class="muted">(${r.subject})</span>` : ""}</td>
+          <td>${r.teacher === currentUser.email ? "You" : escAttr(r.teacher)}</td>
+          <td>${escAttr(r.section)}${r.subject ? ` <span class="muted">(${escAttr(r.subject)})</span>` : ""}</td>
           <td><button class="secondary" data-view-as="${r.uid}" data-vemail="${escAttr(r.email || "")}" data-vname="${escAttr(r.name || "")}" title="Open this student's page (read-only)">View as</button></td>
         </tr>`).join("")}
       </tbody></table>`
@@ -6603,6 +6645,8 @@ function showConnectionError(err) {
   }
   banner.textContent = friendly + debugSuffix(err);
   console.error("Initial load failed:", err);
+  // js/error-report.js records it in the Error inbox.
+  window.dispatchEvent(new CustomEvent("lms:load-error", { detail: err }));
 }
 
 // Add ?debug=1 to the dashboard URL to read the raw Firestore error (code +
@@ -6641,8 +6685,8 @@ guardPage("teacher").then(async (user) => {
   // Header account: Google profile photo when available, else a circle with
   // the email initial; real display name beside it; full email on hover.
   const em = el("teacher-email");
-  if (user.photoURL) {
-    em.innerHTML = `<img src="${user.photoURL}" alt="" referrerpolicy="no-referrer" />`;
+  if (isHttpUrl(user.photoURL)) {
+    em.innerHTML = `<img src="${escAttr(user.photoURL)}" alt="" referrerpolicy="no-referrer" />`;
     em.classList.add("has-photo");
   } else {
     em.textContent = (user.email[0] || "?").toUpperCase();

@@ -29,7 +29,7 @@
       if (t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.classList.add("dark"); })();
   </script>
   <script src="js/theme.js?v=1" defer></script>
-  <link rel="stylesheet" href="css/style.css?v=67" />
+  <link rel="stylesheet" href="css/style.css?v=69" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <meta name="theme-color" content="#ffffff" />
   <link rel="apple-touch-icon" href="/icons/icon-192.png" />
@@ -70,7 +70,7 @@
         <!-- hidden: no manual code typing; QR deep-link fills #join-code and
              submits this form itself (applyPendingJoinCode). -->
         <div class="hidden">
-          <label>Join code (given by your teacher)</label>
+          <label for="join-code">Join code (given by your teacher)</label>
           <input id="join-code" required placeholder="e.g. AB12CD" />
           <button type="submit">Join</button>
         </div>
@@ -110,7 +110,7 @@
         <li>Already graded but need to fix it? Open it and tap <strong>Request to redo</strong> — your teacher can reopen it.</li>
       </ol>
     </details>
-    <input id="assignment-search" placeholder="Search assignments..." autocomplete="off" />
+    <input id="assignment-search" aria-label="Search assignments" placeholder="Search assignments..." autocomplete="off" />
     <div class="outline-layout">
       <details id="course-outline" class="hidden" open>
         <summary>Course outline</summary>
@@ -130,12 +130,12 @@
   </div>
 
   <script type="module">
-    import { initErrorReport } from "./js/error-report.js?v=2";
+    import { initErrorReport } from "./js/error-report.js?v=4";
     // ?asStudentUID= is a teacher's "View as student".
     const role = new URLSearchParams(location.search).has("asStudentUID") ? "teacher" : "student";
     initErrorReport({ page: "student", role });
   </script>
-  <script type="module" src="js/student.js?v=94"></script>
+  <script type="module" src="js/student.js?v=98"></script>
 
   <!-- PWA: register the service worker (see sw.js). Failure swallowed. -->
   <script>

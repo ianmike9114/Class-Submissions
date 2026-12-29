@@ -5,6 +5,7 @@ when needed. Read before editing this area; add new notes for this area here.
 
 ## What `firestore.rules` enforces (the real access control)
 
+- **Verified email:** every role needs one (`isSignedIn()`), and all sign-in routes give one.
 - **Owner isolation:** every teacher sees only their own subjects/sections/assignments/
   submissions/enrollments; the super admins see all. LIST rules keep the direct
   `resource.data.ownerEmail == request.auth.token.email` form (the query analyzer needs it).
@@ -16,6 +17,9 @@ when needed. Read before editing this area; add new notes for this area here.
 - **Enrollment create:** id `sectionId_uid`, real section owner, status `pending` unless the
   teacher invited that exact email (`invites/{sectionId}_{email}` exists). Students cannot
   self-approve and cannot stamp another teacher's email.
+- **Record ids:** the real document id always wins over stored data (pages build records as
+  `{ ...d.data(), id: d.id }`; test `tests/unit/document-id.test.js`), and the enrollment and
+  quiz-attempt create rules refuse an `id` field.
 - **Student updates** are field-limited (`hasOnly`) with simple type/size checks.
 - Lookups per request stay small (`get`/`exists` well under the 10-per-request cap).
 
@@ -28,6 +32,13 @@ when needed. Read before editing this area; add new notes for this area here.
 - Rules refuse adding or changing `roster`/`joinCode` on sections and `quiz.questions` on
   assignments; records not moved yet still work until `tools/lms-agent/move-private-data.mjs` runs.
 - Section and assignment titles and instructions are readable by signed-in users by design.
+
+## What the pages and the hosts guarantee
+
+- Typed values and stored numbers are escaped before they go into HTML, and only `http(s)` links are
+  clickable (guard test: `tests/unit/html-escaping.test.js`).
+- Internal files are kept off both hosted copies by `.vercelignore` and `_config.yml`. A new public
+  folder must be added to the public list in `tests/unit/public-files.test.js`.
 
 ## Headers (`vercel.json`)
 
@@ -57,6 +68,22 @@ the key to `Content-Security-Policy`. Do not enforce before that. `version.json`
   users write (errors before sign-in are lost); at most 5 per page load, no repeat of the same
   message+source per tab; script-noise and browser-extension errors are skipped. It never shows
   anything and swallows failed writes.
+- Failed dashboard loads are caught errors, so these dispatch `lms:load-error` and the reporter
+  records `Dashboard load failed [code]: message`:
+  - first load of the student or teacher dashboard, and its "Try again";
+  - the header Refresh button, including the teacher view it reopens (subjects, sections,
+    assignments, submissions, records, enrolled, student lists, quizzes);
+  - the teacher's Home button;
+  - "Could not load your account" (`guardPage`, js/auth.js).
+  A saved subject or section that was deleted falls back to the subject list and is not recorded.
+  The notification bell and count badges are best-effort and not recorded.
+- **Not covered:** failed submits, saves, deletes, joins and other in-page actions that show their
+  own message; other navigation (opening a view by clicking it) and the sign-in page. Only errors
+  that nothing catches are recorded there, as ordinary page errors.
+  Each is first kept in `localStorage` (`lms.loadErrors`, max 5, 7 days, uid only, email addresses
+  blanked), removed once the write succeeds, and resent on a later dashboard load or when back online,
+  only while the same uid is signed in (shared phones). Late ones say when they happened. Same
+  5-per-page cap and per-tab dedupe. Two tabs, or a tab closed mid-send, can record one twice.
 - Query strings and hashes are cut from `source`/`stack` URLs (sign-in links, join codes). Message
   text is stored as thrown, so it can contain whatever the code put in it.
 - Only super admins can read or delete (rules). The card is in teacher.html Settings, reads the

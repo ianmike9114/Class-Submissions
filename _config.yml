@@ -1,0 +1,18 @@
+# GitHub Pages builds this site with Jekyll: keep internal files off the public copy (tests/unit/public-files.test.js).
+exclude:
+  - docs/
+  - tools/
+  - LAC-Session-TLE/
+  - android-app/
+  - tests/
+  - scripts/
+  - "*.md"
+  - firestore.rules
+  - firebase.json
+  - vercel.json
+  - "playwright*.config.js"
+  - "vitest*.config.js"
+  - package.json
+  - package-lock.json
+  - node_modules/
+  - vendor/
