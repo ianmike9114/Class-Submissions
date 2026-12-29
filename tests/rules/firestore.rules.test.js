@@ -1325,3 +1325,224 @@ describe.each([
     ]);
   });
 });
+
+// ---------- Lesson Planner (runs 2a to 4): the site owner only ----------
+describe("lesson planner collections", () => {
+  // The second entry of isSuperAdmin()'s list: a super admin who is not the owner.
+  const OTHER_SUPER = readFileSync(resolve(ROOT, "firestore.rules"), "utf8")
+    .match(/request\.auth\.token\.email in \[\s*"[^"]+",\s*"([^"]+)"/)[1];
+  const JOB = "AbCdEfGhIjKlMnOpQrSt";
+  const DONE_CHECK = "DoneCheckJob12345678";
+  const owner = () => ctxFor("uidOwner", SUPER_ADMIN);
+
+  const plan = (over = {}) => ({
+    ownerEmail: SUPER_ADMIN, sectionId: "planSec", term: "Term 9", schoolYear: "2090-2091",
+    termStart: "2090-01-02", termEnd: "", classDays: [1, 3], noClass: [], days: [],
+    updatedAt: serverTimestamp(), rev: 1, ...over,
+  });
+  const PARAMS = {
+    splitBow: { text: "Week 1 sample", fileName: "sample.docx" },
+    makeItem: { kind: "module", taskType: "", points: 0, dueDate: "", note: "" },
+    checkAll: {},
+    undoPublish: { jobId: DONE_CHECK },
+  };
+  const job = (type = "splitBow", over = {}) => ({
+    ownerEmail: SUPER_ADMIN, uid: "uidOwner", type, sectionId: "planSec",
+    ...(type === "makeItem" ? { dayId: "abc123def456" } : {}),
+    state: "waiting", params: PARAMS[type] ?? {},
+    createdAt: serverTimestamp(), updatedAt: serverTimestamp(), ...over,
+  });
+  const stored = (state, over = {}) => ({
+    ownerEmail: SUPER_ADMIN, uid: "uidOwner", type: "makeItem", sectionId: "planSec", dayId: "abc123def456",
+    state, params: PARAMS.makeItem, preview: { title: "t" }, previewHash: "hash1", ...over,
+  });
+  const review = () => ({ ownerEmail: SUPER_ADMIN, rows: [{ id: "a", score: 1 }], rev: 1 });
+
+  beforeEach(async () => {
+    await seed("sections/planSec", { ownerEmail: SUPER_ADMIN, subjectId: "s", sectionName: "Sample" });
+    await seed("sections/legacySec", { subjectId: "s", sectionName: "Old" });
+    await seed("sections/otherSec", { ownerEmail: TEACHER_A, subjectId: "s", sectionName: "Theirs" });
+    await seed("teachers/" + TEACHER_A, { email: TEACHER_A });
+    await seed("agentJobs/" + DONE_CHECK, stored("done", { type: "checkAll" }));
+  });
+
+  const planRef = (db, id = "planSec") => doc(db, "lessonPlans", id);
+  const jobRef = (db, id = JOB) => doc(db, "agentJobs", id);
+
+  it("refuses everyone but the owner on all four collections", async () => {
+    await seed("lessonPlans/planSec", plan({ updatedAt: new Date() }));
+    await seed("agentJobs/" + JOB, stored("ready"));
+    await seed("agentReviews/" + JOB, review());
+    await seed("agentStatus/" + SUPER_ADMIN, { lastSeen: new Date() });
+    const others = [
+      ctxFor("student9", "s9@x.com"), ctxFor("uidA", TEACHER_A), ctxFor("uid2", OTHER_SUPER),
+      anon(), unverifiedCtx("uidOwner", SUPER_ADMIN),
+    ];
+    for (const db of others) {
+      for (const [col, id] of [["lessonPlans", "planSec"], ["agentJobs", JOB], ["agentReviews", JOB], ["agentStatus", SUPER_ADMIN]]) {
+        await assertFails(getDoc(doc(db, col, id)));
+        await assertFails(getDocs(collection(db, col)));
+        await assertFails(getDocs(query(collection(db, col), where("ownerEmail", "==", SUPER_ADMIN))));
+        await assertFails(setDoc(doc(db, col, "newdoc00000000000000"), { ownerEmail: SUPER_ADMIN }));
+        await assertFails(updateDoc(doc(db, col, id), { updatedAt: serverTimestamp() }));
+        await assertFails(deleteDoc(doc(db, col, id)));
+      }
+      await assertFails(setDoc(planRef(db), plan({ rev: 2 })));
+      await assertFails(setDoc(jobRef(db, "ZzZzZzZzZzZzZzZzZzZz"), job()));
+    }
+  });
+
+  it("lessonPlans: the owner reads a missing plan and creates rev 1, legacy section too", async () => {
+    await assertSucceeds(getDoc(planRef(owner())));
+    await assertSucceeds(setDoc(planRef(owner()), plan()));
+    await assertSucceeds(getDoc(planRef(owner())));
+    await assertSucceeds(setDoc(planRef(owner(), "legacySec"), plan({ sectionId: "legacySec" })));
+    await assertSucceeds(setDoc(planRef(owner()), plan({ rev: 2 })));
+    await assertSucceeds(deleteDoc(planRef(owner())));
+  });
+
+  it("lessonPlans: refuses bad creates", async () => {
+    const bad = [
+      ["otherSec", plan({ sectionId: "otherSec" })],
+      ["nope", plan({ sectionId: "nope" })],
+      ["planSec", plan({ sectionId: "legacySec" })],
+      ["planSec", plan({ ownerEmail: TEACHER_A })],
+      ["planSec", plan({ rev: 2 })],
+      ["planSec", plan({ updatedAt: new Date() })],
+      ["planSec", plan({ extra: 1 })],
+      ["planSec", (({ term, ...rest }) => rest)(plan())],
+      ["planSec", plan({ days: Array.from({ length: 301 }, (_, i) => ({ i })) })],
+      ["planSec", plan({ termStart: "Jan 2" })],
+      ["planSec", plan({ classDays: [9] })],
+    ];
+    for (const [id, data] of bad) await assertFails(setDoc(planRef(owner(), id), data));
+  });
+
+  it("lessonPlans: rev must go up by one, so a second tab is refused", async () => {
+    await assertSucceeds(setDoc(planRef(owner()), plan()));
+    await assertFails(setDoc(planRef(owner()), plan({ rev: 1 })));
+    await assertFails(setDoc(planRef(owner()), plan({ rev: 3 })));
+    await assertSucceeds(setDoc(planRef(owner()), plan({ rev: 2 })));
+    await assertFails(setDoc(planRef(owner()), plan({ rev: 2, term: "Term 8" })));
+  });
+
+  it("agentJobs: the owner creates each listed type", async () => {
+    let n = 0;
+    for (const type of ["splitBow", "makeItem", "checkAll", "undoPublish"]) {
+      await assertSucceeds(setDoc(jobRef(owner(), `Job${n++}`.padEnd(20, "x")), job(type)));
+    }
+  });
+
+  it("agentJobs: refuses bad creates", async () => {
+    const bad = [
+      job("shell"), job("splitBow", { state: "approved" }), job("splitBow", { createdAt: new Date() }),
+      job("splitBow", { uid: "someone" }), job("splitBow", { ownerEmail: TEACHER_A }),
+      job("splitBow", { params: { text: "x".repeat(60001), fileName: "a.docx" } }),
+      job("splitBow", { params: { text: "", fileName: "a.docx" } }),
+      job("makeItem", { params: { ...PARAMS.makeItem, note: "x".repeat(501) } }),
+      job("makeItem", { params: { ...PARAMS.makeItem, points: -1 } }),
+      job("checkAll", { params: { cmd: "x" } }),
+      job("splitBow", { sectionId: "otherSec" }),
+      job("undoPublish", { params: { jobId: JOB } }),
+      ...["preview", "previewHash", "step", "result", "claim", "sendStartedAt"].map((k) => job("splitBow", { [k]: "x" })),
+    ];
+    for (const data of bad) await assertFails(setDoc(jobRef(owner()), data));
+    await assertFails(setDoc(jobRef(owner(), "short"), job()));
+  });
+
+  const STATES = ["waiting", "working", "ready", "needs", "approved", "sending", "done", "cancelled"];
+  const moveTo = (to) => ({
+    state: to, updatedAt: serverTimestamp(),
+    ...(to === "approved" ? { approvedHash: "hash1", approvedAt: serverTimestamp() } : {}),
+  });
+  for (const started of [false, true]) {
+    it(`agentJobs: only the listed state moves pass (sending ${started ? "started" : "not started"})`, async () => {
+      const allowed = started
+        ? ["ready>approved", "needs>approved"]
+        : ["waiting>cancelled", "ready>cancelled", "needs>cancelled", "approved>cancelled",
+           "needs>waiting", "ready>approved", "needs>approved"];
+      for (const from of STATES) {
+        for (const to of STATES) {
+          await seed("agentJobs/" + JOB, stored(from, started ? { sendStartedAt: new Date() } : {}));
+          const attempt = updateDoc(jobRef(owner()), moveTo(to));
+          await (allowed.includes(`${from}>${to}`) ? assertSucceeds(attempt) : assertFails(attempt))
+            .catch((e) => { throw new Error(`${from} to ${to}: ${e.message}`); });
+        }
+      }
+    }, 30000);
+  }
+
+  it("agentJobs: a recorded step also blocks cancel and retry", async () => {
+    for (const to of ["cancelled", "waiting"]) {
+      await seed("agentJobs/" + JOB, stored("needs", { step: "uploaded" }));
+      await assertFails(updateDoc(jobRef(owner()), moveTo(to)));
+    }
+  });
+
+  it("agentJobs: approve is refused without the exact preview", async () => {
+    const tries = [
+      [stored("ready"), { ...moveTo("approved"), approvedHash: "other" }],
+      [stored("ready", { previewHash: "" }), { ...moveTo("approved"), approvedHash: "" }],
+      [stored("ready"), { ...moveTo("approved"), approvedAt: new Date() }],
+      [stored("ready"), { ...moveTo("approved"), preview: { title: "changed" } }],
+      [stored("ready"), { ...moveTo("approved"), params: PARAMS.splitBow }],
+      [stored("ready", { type: "splitBow" }), moveTo("approved")],
+    ];
+    for (const [before, change] of tries) {
+      await seed("agentJobs/" + JOB, before);
+      await assertFails(updateDoc(jobRef(owner()), change));
+    }
+  });
+
+  it("agentJobs: a split can be marked done, chatSent only on a finished makeItem", async () => {
+    await seed("agentJobs/" + JOB, stored("ready", { type: "splitBow" }));
+    await assertSucceeds(updateDoc(jobRef(owner()), moveTo("done")));
+    await assertFails(updateDoc(jobRef(owner()), { chatSent: true, updatedAt: serverTimestamp() }));
+    await seed("agentJobs/" + JOB, stored("done"));
+    await assertFails(updateDoc(jobRef(owner()), { chatSent: false, updatedAt: serverTimestamp() }));
+    await assertSucceeds(updateDoc(jobRef(owner()), { chatSent: true, updatedAt: serverTimestamp() }));
+    await assertFails(deleteDoc(jobRef(owner())));
+  });
+
+  it("agentJobs: the owner lists their own jobs", async () => {
+    await assertSucceeds(getDocs(query(collection(owner(), "agentJobs"), where("ownerEmail", "==", SUPER_ADMIN))));
+  });
+
+  it("agentReviews: edit only while ready with rev + 1, approve needs the current rev", async () => {
+    const reviewRef = () => doc(owner(), "agentReviews", JOB);
+    const edit = (rev) => ({ rows: [{ id: "a", score: 2 }], rev, updatedAt: serverTimestamp() });
+    await seed("agentJobs/" + JOB, stored("ready", { type: "checkAll" }));
+    await seed("agentReviews/" + JOB, review());
+    await assertSucceeds(getDoc(reviewRef()));
+    await assertFails(updateDoc(reviewRef(), edit(3)));
+    await assertFails(updateDoc(reviewRef(), { ...edit(2), rows: [] }));
+    await assertFails(updateDoc(reviewRef(), { ...edit(2), ownerEmail: TEACHER_A }));
+    await assertFails(setDoc(doc(owner(), "agentReviews", "NewReview00000000000"), review()));
+    await assertSucceeds(updateDoc(reviewRef(), edit(2)));
+    await assertFails(updateDoc(jobRef(owner()), { ...moveTo("approved"), approvedReviewRev: 1 }));
+    const db = owner();
+    const batch = writeBatch(db);
+    batch.update(doc(db, "agentReviews", JOB), edit(3));
+    batch.update(jobRef(db), { ...moveTo("approved"), approvedReviewRev: 3 });
+    await assertFails(batch.commit());
+    await assertSucceeds(updateDoc(jobRef(owner()), { ...moveTo("approved"), approvedReviewRev: 2 }));
+    await assertFails(updateDoc(reviewRef(), edit(3)));
+  });
+
+  it("agentReviews: delete only with a cancelled job, same batch allowed", async () => {
+    await seed("agentJobs/" + JOB, stored("ready", { type: "checkAll" }));
+    await seed("agentReviews/" + JOB, review());
+    await assertFails(deleteDoc(doc(owner(), "agentReviews", JOB)));
+    const db = owner();
+    const batch = writeBatch(db);
+    batch.update(jobRef(db), moveTo("cancelled"));
+    batch.delete(doc(db, "agentReviews", JOB));
+    await assertSucceeds(batch.commit());
+  });
+
+  it("agentStatus: the owner reads their own and cannot write it", async () => {
+    await assertSucceeds(getDoc(doc(owner(), "agentStatus", SUPER_ADMIN)));
+    await assertFails(getDoc(doc(owner(), "agentStatus", TEACHER_A)));
+    await assertFails(setDoc(doc(owner(), "agentStatus", SUPER_ADMIN), { lastSeen: serverTimestamp() }));
+  });
+});
