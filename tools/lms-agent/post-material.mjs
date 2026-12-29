@@ -1,5 +1,6 @@
 // Create a "material" or a submittable "assignment" doc exactly as js/teacher.js:3652-3695 does,
 // then touchSection(). A material has no submit button; an assignment does.
+import { keyFileIds, keyItems, loadKeyFile, postLeak, saveKey } from "./answer-key.mjs";
 import { db, assertOwned, OWNER_EMAIL, parseArgs, isMain } from "./admin.mjs";
 import { touchSection } from "./touch.mjs";
 
@@ -10,6 +11,7 @@ export async function postMaterial({
   section, title, link, lesson = "", instructions = "", allowDownload = false, protectFile = false,
   kind = "material", points, component = "written", due = "", fileTypes = "document",
   rubricLink = "", uploadLink = "", dryRun = false,
+  answerKey = "", noAnswerKey = false, saveKeyImpl = saveKey,
 }) {
   if (!section || !title || !link) throw new Error("--section, --title and --link are required.");
   if (kind !== "material" && kind !== "assignment") throw new Error("--kind must be material or assignment.");
@@ -48,10 +50,24 @@ export async function postMaterial({
       rubricReferenceLink: String(rubricLink || "").trim(),
     };
   }
-  if (dryRun) return { dryRun: true, payload };
+  // The answer key is checked before any write and never becomes part of the payload.
+  let key = null;
+  if (kind === "assignment") {
+    if (!answerKey === !noAnswerKey) throw new Error("An assignment needs --answer-key <key.json>, or --no-answer-key to post without one.");
+    if (answerKey) key = loadKeyFile(answerKey);
+  } else if (answerKey) throw new Error("--answer-key is only for --kind assignment.");
+  const leak = postLeak({ link, rubricLink, uploadLink, title, lesson, instructions }, key, keyFileIds());
+  if (leak) throw new Error(`Refusing to post: ${leak}. Students must not get the answer key.`);
+  const keyCount = key ? keyItems(key).length : null;
+  if (dryRun) return { dryRun: true, payload, keyCount };
   const ref = await db.collection("assignments").add(payload);
+  let keyError = null;
+  if (key) { try { saveKeyImpl(ref.id, key, { title: payload.title }); } catch (e) { keyError = e; } }
   await touchSection(section, { changed: [ref.id] });
-  return { id: ref.id, payload };
+  if (keyError) {
+    throw new Error(`The assignment WAS posted (doc id ${ref.id}). Do NOT post it again. Only the answer key was not saved (${keyError.message}). Save it alone:\n  node tools/lms-agent/answer-key.mjs --save "${answerKey}" --assignment ${ref.id}`);
+  }
+  return { id: ref.id, payload, keyCount };
 }
 
 if (isMain(import.meta.url)) {
@@ -64,7 +80,10 @@ if (isMain(import.meta.url)) {
       kind: a.kind ? String(a.kind) : "material", points: a.points, component: a.component ? String(a.component) : "written",
       due: str(a.due), fileTypes: a["file-types"] ? String(a["file-types"]) : "document",
       rubricLink: str(a["rubric-link"]), uploadLink: str(a["upload-link"]), dryRun: !!a["dry-run"],
+      answerKey: str(a["answer-key"]), noAnswerKey: !!a["no-answer-key"],
     });
     console.log(r.dryRun ? "DRY RUN (nothing written):\n" + JSON.stringify(r.payload, null, 2) : `Posted ${r.payload.type}. Doc id: ${r.id}`);
+    if (r.keyCount) console.log(`Answer key: ${r.dryRun ? "will be saved" : "saved"} privately, ${r.keyCount} items, not posted.`);
+    else if (r.payload.type === "assignment") console.log("Answer key: none for this assignment.");
   } catch (e) { console.error(e.message); process.exit(1); }
 }

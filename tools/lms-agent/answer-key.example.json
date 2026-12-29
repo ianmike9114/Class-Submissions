@@ -1,0 +1,17 @@
+{
+  "parts": [
+    {
+      "part": "Part I - I. Choose the Best Answer",
+      "total": 2,
+      "items": [
+        { "label": "I-I-1", "answer": "B", "accept": ["Check the power cord and wall outlet"] },
+        { "label": "I-I-2", "answer": "True", "accept": ["T"] }
+      ]
+    },
+    {
+      "part": "Part II - I. Explain",
+      "total": 1,
+      "items": [{ "label": "II-I-1", "open": true }]
+    }
+  ]
+}

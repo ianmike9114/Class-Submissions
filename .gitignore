@@ -24,3 +24,4 @@ android-app/*.jks
 *serviceAccount*.json
 *service-account*.json
 tools/lms-agent/out/
+tools/lms-agent/private/
