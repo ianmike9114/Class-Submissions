@@ -604,19 +604,11 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 | 4 Check all | section filter (reuse open PR 105); one learner per run; review table; publisher changes; undo job | - | Undo covers every row after a crash and retry; changed work is never scored; Publish is refused when the table changed on another screen |
 
 ## Now
-- Last updated: 2026-12-29
-- Part 1 is built, reviewed and audited. Committed locally only: **not pushed, not merged, not deployed.**
-- Branches: `feature/agent-answer-key` (T0, its own pull request) and `claude/lesson-planner-part-1-87fb2b`
-  (T1 to T6; it also contains T0). `feature/lesson-planner` still holds only the plan.
-- Test status on the final code: `npm test` 448, `test:agent` 80, `test:rules` 151, `e2e` 10, `e2e:flows` 46,
-  all passed. On the T0 branch alone: `npm test` 415, `test:agent` 73.
-- Reports: `docs/test-report.md` (top section). No `firestore.rules` change.
-- T0 changes only agent tools, their tests, the two agent skills, `.gitignore` and `.vercelignore`
-  (`git diff origin/main --name-only` on that branch). No keys or learner names found in its commits.
-  Its 11 older commits carry a personal email as author, as most of the history on `main` already does.
-- Watch a walkthrough with made-up data (PowerShell, this worktree, Java 17 on PATH, a free `PW_PORT`):
-  `npx firebase emulators:exec --only "auth,firestore" --project demo-lms-e2e "npx playwright test -c playwright.flows.config.js -g outline --headed"`
-  Do not preview on localhost without `?emu=1`: that reads and writes the live database.
+- Last updated: 2026-12-30
+- Part 1 is merged and live. Run 2a is built and checked on `claude/lesson-planner-part-2-901516`
+  (results at the top of `docs/test-report.md`). Run 2b is on `claude/lesson-planner-part-2b-901516`.
+- `firestore.rules` changes in 2a: deploy the rules before the page code is merged and live.
+- Not merged, not deployed.
 
 ### Known limits of Part 1
 - The term in a topic name is ignored: in a class that mixes terms, "Week 2" of both terms share one week.
@@ -626,8 +618,8 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 - Not tried: real phone, Safari, Firefox, screen reader, the live Test Section.
 
 ## Next
-1. ian approves the release steps under "Release of Part 1", one at a time.
-2. Part 2 is a later run. Do not start it from this one.
+1. ian reviews the 2a pull request, deploys the rules, then merges. 2b merges after it.
+2. ian fills in the class weekdays and term dates, and supplies the Budget of Work file.
 
 ## Open questions for ian
 - Automatic group chat sending: drop it (suggested) or keep it as a later add-on? Does not block Part 1.
@@ -640,6 +632,7 @@ The answer key, grading rules, copy check and report work of 2026-12-23 exists o
 - Old worktrees and old open pull requests (30, 31, 38, 39, 105, 111) need a decision.
 
 ## Log
+- 2026-12-30: run 2a built and checked; pull request opened.
 <!-- newest first, one or two lines per session -->
 - 2026-12-29: Built Part 1 (T0 to T6). Review found 3 bugs and the audit 1, all fixed with tests. Nothing pushed.
 - 2026-12-29: Planned Lesson Planner and agent buttons: brief, prototype, spec, tickets for Part 1. Nothing built.
