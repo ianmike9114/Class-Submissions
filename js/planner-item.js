@@ -26,6 +26,10 @@ export function pointsProblem(kind, points) {
   return "";
 }
 
+const showDue = (date) => (/^\d{4}-\d{2}-\d{2}$/.test(date || "")
+  ? new Date(`${date}T00:00:00Z`).toLocaleDateString("en-PH", { dateStyle: "medium", timeZone: "UTC" })
+  : date);
+
 export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
   const name = `Week ${day.week} Day ${day.day}`;
   const box = openDialog("planner-item-dialog", `Create for ${name}`,
@@ -34,13 +38,17 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
     `[data-planner-create="${day.id}"]`);
   const body = box.querySelector("#planner-item");
   const note = box.querySelector(".planner-dialog-message");
+  body.tabIndex = -1;
+  // The message is under the buttons, so on a phone it can be out of sight.
+  const say = (text) => { note.textContent = text; if (text) note.scrollIntoView({ block: "nearest" }); };
+  const at = (job) => job.createdAt?.toMillis?.() ?? 0;
   const w = { open: null, unsent: null, seen: 0, drawn: "", id: newJobId(), another: false };
 
   const mine = (jobs) => jobs.filter((j) => j.type === "makeItem" && j.dayId === day.id);
   const failed = (err) => { console.error(err); body.textContent = "Couldn't check the laptop jobs. Close this and try again."; };
   const stops = [
     watchJobs({ ownerEmail, sectionId }, (jobs) => { w.open = mine(jobs); draw(); }, failed),
-    watchUnsent({ ownerEmail, sectionId }, (jobs) => { w.unsent = mine(jobs); draw(); }, failed),
+    watchUnsent({ ownerEmail, sectionId }, (jobs) => { w.unsent = mine(jobs).sort((a, b) => at(b) - at(a)); draw(); }, failed),
     watchStatus(ownerEmail, (seen) => { w.seen = seen; draw(); }),
   ];
   const timer = setInterval(draw, 60000); // "offline" comes with time
@@ -54,8 +62,15 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
     // Redrawn only when what it shows changes, so typing is never wiped.
     const key = !job ? "new" : `${job.id}|${job.state}|${job.previewHash || ""}|${jobText(job, offline, seen)}`;
     if (key === w.drawn) return;
+    const first = !w.drawn;
     w.drawn = key;
     if (job) w.id = newJobId(); // the next job is a new one
+    show(job, offline, seen);
+    // A redraw removes the focused control; keep keyboard users in the dialog.
+    if (first || document.activeElement === document.body || document.activeElement === box) body.focus({ preventScroll: true });
+  }
+
+  function show(job, offline, seen) {
     if (!job) return drawForm();
     if (job.state === "done") return drawDone(job);
     const sent = !!(job.sendStartedAt || job.step);
@@ -74,13 +89,13 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
     const button = body.querySelector(selector);
     if (button) button.onclick = async () => {
       button.disabled = true;
-      note.textContent = "";
+      say("");
       try {
         await run();
       } catch (err) {
         console.error(err);
-        note.textContent = err?.message === "preview-changed" ? "The preview changed. Check it again."
-          : err?.code === "permission-denied" ? refused : "Couldn't do that. Check your connection and try again.";
+        say(err?.message === "preview-changed" ? "The preview changed. Check it again."
+          : err?.code === "permission-denied" ? refused : "Couldn't do that. Check your connection and try again.");
         button.disabled = false;
       }
     };
@@ -99,9 +114,11 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
     kind.onchange = () => { body.querySelector("#planner-item-task").hidden = kind.value !== "performance"; };
     const button = body.querySelector("#planner-item-create");
     button.onclick = async () => {
-      const points = Number(body.querySelector("#planner-item-points").value);
-      note.textContent = pointsProblem(kind.value, points);
-      if (note.textContent) return;
+      const typed = body.querySelector("#planner-item-points").value;
+      const points = typed === "" ? NaN : Number(typed); // empty is not 0
+      const problem = pointsProblem(kind.value, points);
+      say(problem);
+      if (problem) return;
       button.disabled = true;
       try {
         await createJob(w.id, {
@@ -116,7 +133,7 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
         w.another = false;
       } catch (err) {
         console.error(err);
-        note.textContent = "Couldn't send it. Check your connection and try again.";
+        say("Couldn't send it. Check your connection and try again.");
         button.disabled = false;
       }
     };
@@ -129,7 +146,7 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
       ${(p.warnings || []).map((t) => `<p class="planner-behind is-late">! ${esc(t)}</p>`).join("")}
       <dl class="planner-preview">
         ${row("Title", p.title)}${row("Class", p.section)}${row("Lesson", p.lesson)}
-        ${row("Points", p.points ? String(p.points) : "None (reading only)")}${row("Due", p.dueDate)}
+        ${row("Points", p.points ? String(p.points) : "None (reading only)")}${row("Due", showDue(p.dueDate))}
         ${row("Instructions", p.instructions)}${row("Rubric", p.rubric)}
         <dt>Files</dt><dd>${(p.files || []).map((f) => (String(f.link).startsWith("https://drive.google.com/")
           ? `<a href="${esc(f.link)}" target="_blank" rel="noopener">${esc(f.name)}</a>` : esc(f.name))).join("<br>")}</dd>
@@ -166,10 +183,10 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
     body.querySelector("#planner-item-copy").onclick = async () => {
       try {
         await navigator.clipboard.writeText(p.message);
-        note.textContent = "Copied.";
+        say("Copied.");
       } catch {
         body.querySelector("#planner-item-message").select();
-        note.textContent = "Copying is blocked. The message is selected, so copy it yourself.";
+        say("Copying is blocked. The message is selected, so copy it yourself.");
       }
     };
     body.querySelector("#planner-item-another").onclick = () => { w.another = true; draw(); };

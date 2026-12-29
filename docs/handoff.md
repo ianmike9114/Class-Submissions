@@ -675,3 +675,15 @@ never load `agent-jobs.js`; all suites pass.
 
 Cannot be verified without ian: rclone and Google sign-in, real Drive MD5 and sharing, Word PDF from the background,
 the real app builders, the CSS chat name and link, run time and Pro limit use, the live Test Section check.
+
+### Run 3 status (2026-12-30)
+Built and tested on a branch stacked on the run 2b pull request. Not merged, not deployed, no rules change.
+Release order: rules (from run 2a), then the run 2a, 2b and 3 pull requests.
+
+Before first use, ian:
+1. `npm ci` in the ModuleGenerator app folder (its installed packages are incomplete) and set `LMS_MODULE_APP`.
+2. Install `rclone` and sign in to Google; keep Microsoft Word closed during a job.
+3. Fill in `LMS_PRIVATE_DIR/helper-settings.json`, including the CSS group chat name and link.
+4. Create and Send one item to Test Section, then check the Drive sharing of the class folder.
+
+Open: the module app's "What I Know" text tells learners to check a separate Answer Key they never get.

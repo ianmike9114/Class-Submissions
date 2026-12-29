@@ -585,3 +585,36 @@ test("New version cancels the old job, and a bad chat address opens nothing", as
   expect(errors, errors.join(" | ")).toEqual([]);
   await ctx.close();
 });
+
+test("Create on a phone shows its error, keeps keyboard focus, and offers the newest unsent message", async ({ browser }) => {
+  await seedCreate("phone", "E2E Phone");
+  await awake();
+  const { ctx, p, errors } = await open(browser, OWNER, { viewport: { width: 375, height: 640 } });
+  await openClass(p, "E2E Phone");
+  await p.locator('[data-planner-create="day111"]').click();
+  await expect(item(p)).toBeFocused();
+  await p.locator("#planner-item-points").fill("");
+  await p.locator("#planner-item-create").click();
+  const message = p.locator("#planner-item-dialog .planner-dialog-message");
+  await expect(message).toContainText("whole number");
+  await expect(message).toBeInViewport();
+  expect(await jobsOf("phone-sec")).toHaveLength(0);
+  await p.locator("#planner-item-points").fill("50");
+  await p.locator("#planner-item-create").click();
+  await expect(p.locator("#planner-item-text")).toBeVisible();
+  await expect(item(p)).toBeFocused();
+
+  const [made] = await jobsOf("phone-sec");
+  const posted = (text, at) => ({
+    ownerEmail: OWNER, uid: "u", type: "makeItem", sectionId: "phone-sec", dayId: "day111", state: "done", chatSent: false,
+    createdAt: new Date(at), updatedAt: new Date(at), params: {}, preview: { ...PREVIEW, message: text },
+  });
+  await seedDocs({
+    [`agentJobs/${"0".repeat(20)}`]: posted("Older message", Date.now() - 86400e3),
+    [`agentJobs/${made.id}`]: { state: "cancelled" },
+    [`agentJobs/${"z".repeat(20)}`]: posted("Newest message", Date.now()),
+  });
+  await expect(p.locator("#planner-item-message")).toHaveValue("Newest message");
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
