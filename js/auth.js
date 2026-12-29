@@ -245,11 +245,13 @@ export function guardPage(expectedRole) {
       try {
         role = cachedRole || ((await isTeacherEmail(user.email)) ? "teacher" : "student");
         if (!cachedRole) setCachedRole(user.email, role);
-      } catch {
+      } catch (err) {
         // Network/Firestore hiccup - don't hang on a blank page.
         document.body.insertAdjacentHTML("afterbegin",
           '<div class="card" style="margin:1rem;">Could not load your account (check your internet). <button type="button" onclick="location.reload()">Retry</button></div>');
         resolve(null);
+        // js/error-report.js records it in the Error inbox.
+        try { window.dispatchEvent(new CustomEvent("lms:load-error", { detail: err })); } catch { /* best effort */ }
         return;
       }
       // Teacher/admin "View as student": a teacher opens student.html with an

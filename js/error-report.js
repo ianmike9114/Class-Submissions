@@ -47,7 +47,7 @@ export function trimReport(raw) {
 
 function loadFailure(err) {
   const message = String(err?.message || err || "");
-  const code = err?.code || (message.includes("Taking too long") ? "timeout" : err?.name || "unknown");
+  const code = err?.code || (/Taking too long|timed out/i.test(message) ? "timeout" : err?.name || "unknown");
   return { message: `Dashboard load failed [${code}]: ${message}`, stack: err?.stack };
 }
 

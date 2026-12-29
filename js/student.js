@@ -1,6 +1,6 @@
 import { db, ADMIN_EMAIL, isSuperAdmin } from "./firebase-config.js";
 import { normTerm, normYear, displayStudentName, esc, isPastDue, isNewerVersion, safeToReload, inviteDocId, isHttpUrl, enrollmentRef, canRemoveSubmission, clockSkewMs } from "./shared.js?v=5";
-import { guardPage, signOutUser } from "./auth.js?v=11";
+import { guardPage, signOutUser } from "./auth.js?v=12";
 import { isLmsApp, isAndroid, wantsApk, setScreenshotBlock, APP_APK_URL, APK_INSTALL_STEPS_HTML } from "./app-bridge.js?v=4";
 import { startApkDownload } from "./pwa-install.js?v=3";
 import {
@@ -2730,7 +2730,7 @@ el("sign-out").addEventListener("click", signOutUser);
 // while the student has unsaved photos, typed code/link, or a quiz on screen
 // (then a toast asks them to refresh after submitting). A sessionStorage marker
 // stops a reload loop if a cached shell keeps serving the old version.
-const APP_VERSION = 19;
+const APP_VERSION = 20;
 let versionToastShown = false;
 
 function hasTypedWork() {
@@ -2802,6 +2802,7 @@ async function refreshFresh() {
   refreshing = true;
   try {
     await loadEverything();
+    el("conn-error")?.remove();
   } catch (err) {
     showConnectionError(err);
   } finally {

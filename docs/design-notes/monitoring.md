@@ -35,8 +35,13 @@ the checks only and writes nothing to GitHub.
 
 ## Failed dashboard loads (Error inbox)
 
-Teacher and student dashboards that fail to load are recorded in teacher.html Settings, Error inbox.
-Details: `security.md`, "Error inbox".
+Recorded in teacher.html Settings, Error inbox: a student or teacher dashboard that fails to load
+(first load or "Try again"), a failed header Refresh, a failed teacher Home button, and "Could not
+load your account".
+
+**Not covered:** a failed submit, save, delete, join or other action inside the page shows its own
+message and is not recorded; neither is a view that fails when opened by clicking it, unless nothing
+catches the error. Details: `security.md`, "Error inbox".
 
 ## Limits
 

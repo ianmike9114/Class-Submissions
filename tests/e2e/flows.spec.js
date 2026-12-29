@@ -781,6 +781,13 @@ test("a caught load failure on student.html reaches the super admin's Error inbo
   await student.p.evaluate(() => { window.e2eFixed = true; });
   await student.p.locator("#conn-error button").click();
   await expect(student.p.locator("#conn-error")).toHaveCount(0);
+  // The same for the header Refresh button.
+  await student.p.evaluate(() => { window.e2eFixed = false; });
+  await student.p.locator("#refresh-data").click();
+  await expect(student.p.locator("#conn-error")).toBeVisible();
+  await student.p.evaluate(() => { window.e2eFixed = true; });
+  await student.p.locator("#refresh-data").click();
+  await expect(student.p.locator("#conn-error")).toHaveCount(0);
   await student.ctx.close();
 
   await allowSuperAdminInRules(SUPER);
@@ -830,6 +837,145 @@ test("a caught load failure on teacher.html reaches the super admin's Error inbo
   await expect(row).toContainText("Dashboard load failed [resource-exhausted]: E2E teacher quota");
   await expect(row).toContainText(TEACHER);
   await admin.ctx.close();
+});
+
+// Database failures injected into the real page scripts, switched on by name
+// with window.e2eFail, so each path's own catch is what gets exercised.
+const failWith = (name) =>
+  `if (window.e2eFail === "${name}") throw Object.assign(new Error("E2E ${name} down"), { code: "resource-exhausted" });`;
+
+async function reported(text) {
+  const env = await testEnvironment();
+  let count = 0;
+  await env.withSecurityRulesDisabled(async (c) => {
+    const snap = await getDocs(collection(c.firestore(), "clientErrors"));
+    count = snap.docs.filter((d) => d.data().message.includes(`]: ${text}`)).length;
+  });
+  return count;
+}
+
+async function openPatched(browser, file, patches) {
+  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  const p = await ctx.newPage();
+  await blockProduction(p);
+  await p.route(`**/js/${file}.js*`, async (route) => {
+    const response = await route.fetch();
+    let body = await response.text();
+    for (const [find, replacement] of patches) {
+      expect(body).toContain(find);
+      body = body.replace(find, replacement);
+    }
+    await route.fulfill({ response, body });
+  });
+  return { ctx, p };
+}
+
+const teacherPatches = [
+  ["async function loadSubjects() {", `async function loadSubjects() { ${failWith("subjects")} ${failWith("home")}`],
+  ["async function openSubject(subjectId) {", `async function openSubject(subjectId) { ${failWith("subject")}`],
+  ["snap = await withTimeout(getDocs(q), 15000,", `${failWith("sections")} snap = await withTimeout(getDocs(q), 15000,`],
+  ["const data = await getNotifications(opts);", `${failWith("bell")} const data = await getNotifications(opts);`],
+];
+
+async function openTeacher(browser) {
+  const t = await openPatched(browser, "teacher", teacherPatches);
+  await signIn(t.p, TEACHER, "Teacher One");
+  await t.p.waitForURL(/teacher\.html/);
+  await expect(t.p.locator("#subjects-list [data-open]").first()).toBeVisible();
+  const set = (name) => t.p.evaluate((n) => { window.e2eFail = n; }, name);
+  const refresh = async () => {
+    await t.p.locator("#refresh-data").click();
+    await expect(t.p.locator("#refresh-data")).toBeEnabled();
+  };
+  return { ...t, set, refresh, banner: t.p.locator("#conn-error") };
+}
+
+test("a sign-in whose account check fails is recorded", async ({ browser }) => {
+  const t = await openPatched(browser, "auth", [
+    ["const cachedRole = getCachedRole(user.email);", "const cachedRole = null;"],
+    ["role = cachedRole ||", `throw Object.assign(new Error("E2E account down"), { code: "resource-exhausted" }); role = cachedRole ||`],
+  ]);
+  await signIn(t.p, TEACHER, "Teacher One");
+  await t.p.waitForURL(/teacher\.html/);
+  await expect(t.p.getByText("Could not load your account (check your internet).")).toBeVisible();
+  await expect(t.p.getByRole("button", { name: "Retry" })).toBeVisible();
+  await expect.poll(() => reported("E2E account down")).toBe(1);
+  await t.ctx.close();
+});
+
+test("a failed teacher Refresh is shown and recorded, and clears on the next good one", async ({ browser }) => {
+  const t = await openTeacher(browser);
+  // The bell alone failing stays quiet.
+  await t.set("bell");
+  await t.refresh();
+  await expect(t.banner).toHaveCount(0);
+
+  await t.set("subjects");
+  await t.refresh();
+  await expect(t.banner).toContainText("The system is very busy right now.");
+  await expect.poll(() => reported("E2E subjects down")).toBe(1);
+  await t.set("");
+  await t.refresh();
+  await expect(t.banner).toHaveCount(0);
+
+  // The section list catches its own error: the Refresh must not look successful.
+  await t.p.locator("#subjects-list [data-open]").first().click();
+  await expect(t.p.locator("#sections-list [data-open]").first()).toBeVisible();
+  await t.set("sections");
+  await t.refresh();
+  await expect(t.banner).toBeVisible();
+  await expect.poll(() => reported("E2E sections down")).toBe(1);
+  await t.set("");
+  await t.refresh();
+  await expect(t.banner).toHaveCount(0);
+  await t.ctx.close();
+});
+
+test("teacher navigation: a database failure is recorded, a deleted saved subject stays quiet", async ({ browser }) => {
+  const t = await openTeacher(browser);
+  await t.set("home");
+  await t.p.locator("#go-home").click();
+  await expect(t.banner).toBeVisible();
+  await expect.poll(() => reported("E2E home down")).toBe(1);
+  await t.set("");
+  await t.refresh();
+  await expect(t.banner).toHaveCount(0);
+
+  // Restoring the saved subject fails: stay on it, say so, record it.
+  await t.p.locator("#subjects-list [data-open]").first().click();
+  await expect(t.p.locator("#view-subject")).toBeVisible();
+  await t.set("subject");
+  await t.refresh();
+  await expect(t.banner).toBeVisible();
+  await expect(t.p.locator("#view-subject")).toBeVisible();
+  await expect.poll(() => reported("E2E subject down")).toBe(1);
+  await t.set("");
+  await t.refresh();
+  await expect(t.banner).toHaveCount(0);
+
+  await t.p.evaluate(() => sessionStorage.setItem("teacherNavState",
+    JSON.stringify({ view: "view-subject", subjectId: "no-such-subject" })));
+  await t.refresh();
+  await expect(t.p.locator("#view-subjects")).toBeVisible();
+  await expect(t.banner).toHaveCount(0);
+  await t.ctx.close();
+});
+
+test("tapping Home or Refresh before the sign-in check finishes raises no false banner", async ({ browser }) => {
+  const t = await openPatched(browser, "teacher", [
+    ["currentUser = user;", "await new Promise((done) => { window.e2eSignedIn = done; }); currentUser = user;"],
+  ]);
+  await signIn(t.p, TEACHER, "Teacher One");
+  await t.p.waitForURL(/teacher\.html/);
+  await t.p.waitForFunction(() => !!window.e2eSignedIn);
+  await t.p.locator("#go-home").click();
+  await t.p.locator("#refresh-data").click();
+  await t.p.waitForTimeout(1500);
+  await expect(t.p.locator("#conn-error")).toHaveCount(0);
+  await t.p.evaluate(() => window.e2eSignedIn());
+  await expect(t.p.locator("#subjects-list [data-open]").first()).toBeVisible();
+  await expect(t.p.locator("#conn-error")).toHaveCount(0);
+  await t.ctx.close();
 });
 
 test("a load failure queued while the database is unreachable is sent late, once, and only for its own user", async ({ browser }) => {

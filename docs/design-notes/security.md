@@ -68,8 +68,18 @@ the key to `Content-Security-Policy`. Do not enforce before that. `version.json`
   users write (errors before sign-in are lost); at most 5 per page load, no repeat of the same
   message+source per tab; script-noise and browser-extension errors are skipped. It never shows
   anything and swallows failed writes.
-- Failed dashboard loads are caught errors, so `showConnectionError` (student.js, teacher.js)
-  dispatches `lms:load-error` and the reporter records `Dashboard load failed [code]: message`.
+- Failed dashboard loads are caught errors, so these dispatch `lms:load-error` and the reporter
+  records `Dashboard load failed [code]: message`:
+  - first load of the student or teacher dashboard, and its "Try again";
+  - the header Refresh button, including the teacher view it reopens (subjects, sections,
+    assignments, submissions, records, enrolled, student lists, quizzes);
+  - the teacher's Home button;
+  - "Could not load your account" (`guardPage`, js/auth.js).
+  A saved subject or section that was deleted falls back to the subject list and is not recorded.
+  The notification bell and count badges are best-effort and not recorded.
+- **Not covered:** failed submits, saves, deletes, joins and other in-page actions that show their
+  own message; other navigation (opening a view by clicking it) and the sign-in page. Only errors
+  that nothing catches are recorded there, as ordinary page errors.
   Each is first kept in `localStorage` (`lms.loadErrors`, max 5, 7 days, uid only, email addresses
   blanked), removed once the write succeeds, and resent on a later dashboard load or when back online,
   only while the same uid is signed in (shared phones). Late ones say when they happened. Same

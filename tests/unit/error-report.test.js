@@ -222,3 +222,11 @@ describe("failed dashboard loads", () => {
     expect(send).toHaveBeenCalled();
   });
 });
+
+describe("load timeouts", () => {
+  it('labels "... timed out" as a timeout', async () => {
+    const { send, report } = make({ queueStorage: fakeStorage() });
+    await report.loadFailed(new Error("Loading sections timed out"), { page: "teacher" });
+    expect(send.mock.calls[0][0].message).toBe("Dashboard load failed [timeout]: Loading sections timed out");
+  });
+});
