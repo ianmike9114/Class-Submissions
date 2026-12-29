@@ -1,6 +1,7 @@
 // Job claiming and finishing. The admin key skips the database rules, so the
 // checks the rules make for the page are repeated here: owner, type, state and
 // the section's owner. Every step is a transaction.
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { db, FieldValue, OWNER_EMAIL, assertOwned } from "../lms-agent/admin.mjs";
@@ -19,47 +20,122 @@ export const REASONS = {
   check: "The day split did not match the file. Try again.",
   noText: "The file text is missing.",
   error: "Something went wrong on the laptop. Try again.",
+  sendError: "The job stopped while sending. Try again.",
+  changed: "The preview changed. Make a new version.",
+  old: "The approval was more than 12 hours old. Send it again.",
+  noClass: "Add this class to the helper settings file.",
+  noDay: "That day is not in the lesson plan.",
+  noApp: "The module app could not be loaded on the laptop. Run npm ci in it.",
+  points: "A performance task needs at least 4 points.",
+  noRclone: "The Drive upload tool was not found on the laptop.",
+  render: "The files could not be made on the laptop.",
+  leak: "The task showed answers, so it was not kept. Try again.",
+  drive: "The Drive copy did not match. Try again.",
+  noKey: "The private answer key is missing. Make a new version.",
 };
+const APPROVAL_MS = 12 * 3600000;
 const JOB_ID = /^[A-Za-z0-9]{20}$/;
 const stamp = () => FieldValue.serverTimestamp();
 const mine = (email) => String(email || "").trim().toLowerCase() === OWNER_EMAIL;
 const needs = (reason) => ({ state: "needs", reason: REASONS[reason], claim: FieldValue.delete(), updatedAt: stamp() });
+
+// The same text for the same content, whatever order the database returns keys in.
+const sorted = (v) => (Array.isArray(v) ? v.map(sorted)
+  : v && typeof v === "object" ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted(v[k])])) : v);
+export const hashOf = (value) => createHash("sha256").update(JSON.stringify(sorted(value))).digest("hex");
+
+// Takes the job for this run: owner, type, section and attempts are checked here.
+// `held` is the state the job is in while it runs.
+async function take(tx, ref, job, held, runId, now) {
+  const section = (await tx.get(db.collection("sections").doc(String(job.sectionId)))).data();
+  // A section with no ownerEmail is the owner's, as in the rules.
+  try { assertOwned(section && { ownerEmail: OWNER_EMAIL, ...section }, "section"); }
+  catch { tx.update(ref, needs("noSection")); return null; }
+  const attempt = job.state === held ? (job.claim?.attempt || 1) + 1 : 1;
+  if (attempt >= 3) { tx.update(ref, needs("stoppedTwice")); return null; }
+  return { until: now + CLAIM_MS, attempt, runId };
+}
+const expired = (job, state, now) => job.state === state && !(job.claim?.until >= now);
 
 // Returns the job when this run now holds it, or null when there is nothing for it.
 export function claimJob(ref, { runId, now = Date.now() }) {
   return db.runTransaction(async (tx) => {
     const job = (await tx.get(ref)).data();
     if (!job || !mine(job.ownerEmail) || !TYPES.includes(job.type)) return null;
-    const expired = job.state === "working" && !(job.claim?.until >= now);
-    if (job.state !== "waiting" && !expired) return null;
-    const section = (await tx.get(db.collection("sections").doc(String(job.sectionId)))).data();
-    // A section with no ownerEmail is the owner's, as in the rules.
-    try { assertOwned(section && { ownerEmail: OWNER_EMAIL, ...section }, "section"); }
-    catch { tx.update(ref, needs("noSection")); return null; }
-    const attempt = expired ? (job.claim?.attempt || 1) + 1 : 1;
-    if (attempt >= 3) { tx.update(ref, needs("stoppedTwice")); return null; }
-    const claim = { until: now + CLAIM_MS, attempt, runId };
-    const gone = expired ? {} : Object.fromEntries(
+    const again = expired(job, "working", now);
+    if (job.state !== "waiting" && !again) return null;
+    const claim = await take(tx, ref, job, "working", runId, now);
+    if (!claim) return null;
+    const gone = again ? {} : Object.fromEntries(
       ["reason", "preview", "previewHash", "approvedHash", "approvedAt"].map((k) => [k, FieldValue.delete()]));
     tx.update(ref, { ...gone, state: "working", claim, updatedAt: stamp() });
     return { ...job, claim };
   });
 }
 
-// Only the run that still holds the claim may write, so a late helper cannot
-// overwrite a newer one.
-function ifHeld(ref, runId, change) {
+// An approved job, about to go out. Only the exact preview that was approved is
+// sent. The move to "sending" is in the same transaction as these checks, so a
+// cancel and a send cannot both win.
+export function claimSend(ref, { runId, now = Date.now() }) {
   return db.runTransaction(async (tx) => {
     const job = (await tx.get(ref)).data();
-    if (job?.state !== "working" || job.claim?.runId !== runId) return false;
+    if (!job || !mine(job.ownerEmail) || job.type !== "makeItem") return null;
+    if (job.state !== "approved" && !expired(job, "sending", now)) return null;
+    if (!job.previewHash || job.approvedHash !== job.previewHash || hashOf(job.preview) !== job.previewHash) {
+      tx.update(ref, needs("changed"));
+      return null;
+    }
+    // A laptop that wakes days later must not post by surprise.
+    if (job.state === "approved" && !(now - (job.approvedAt?.toMillis?.() || 0) <= APPROVAL_MS)) {
+      tx.update(ref, needs("old"));
+      return null;
+    }
+    const claim = await take(tx, ref, job, "sending", runId, now);
+    if (!claim) return null;
+    tx.update(ref, {
+      state: "sending", claim, reason: FieldValue.delete(),
+      sendStartedAt: job.sendStartedAt || stamp(), updatedAt: stamp(),
+    });
+    return { ...job, claim };
+  });
+}
+
+// Only the run that still holds the claim may write, so a late helper cannot
+// overwrite a newer one.
+function ifHeld(ref, runId, states, change) {
+  return db.runTransaction(async (tx) => {
+    const job = (await tx.get(ref)).data();
+    if (!states.includes(job?.state) || job.claim?.runId !== runId) return false;
     tx.update(ref, change);
     return true;
   });
 }
-export const renewClaim = (ref, runId, now = Date.now()) => ifHeld(ref, runId, { "claim.until": now + CLAIM_MS, updatedAt: stamp() });
-export const finishReady = (ref, runId, preview) =>
-  ifHeld(ref, runId, { state: "ready", preview, claim: FieldValue.delete(), updatedAt: stamp() });
-export const finishNeeds = (ref, runId, reason) => ifHeld(ref, runId, needs(REASONS[reason] ? reason : "error"));
+const ANY_RUN = ["working", "sending"];
+export const renewClaim = (ref, runId, now = Date.now()) => ifHeld(ref, runId, ANY_RUN, { "claim.until": now + CLAIM_MS, updatedAt: stamp() });
+// A preview that can be sent carries its hash, which the approval must name.
+export const finishReady = (ref, runId, preview, type) => ifHeld(ref, runId, ["working"], {
+  state: "ready", preview, ...(type === "makeItem" && { previewHash: hashOf(preview) }),
+  claim: FieldValue.delete(), updatedAt: stamp(),
+});
+// A send that stopped before there was a post has put nothing in front of
+// learners, so ian may cancel it or make a new version again.
+export function finishNeeds(ref, runId, reason) {
+  return db.runTransaction(async (tx) => {
+    const job = (await tx.get(ref)).data();
+    if (!ANY_RUN.includes(job?.state) || job.claim?.runId !== runId) return false;
+    const unposted = job.state === "sending" && !(await tx.get(db.collection("assignments").doc(ref.id))).exists;
+    const reset = unposted ? { sendStartedAt: FieldValue.delete(), step: FieldValue.delete(), result: FieldValue.delete() } : {};
+    tx.update(ref, { ...needs(REASONS[reason] ? reason : "error"), ...reset });
+    return true;
+  });
+}
+const resultFields = (result) => Object.fromEntries(Object.entries(result || {}).map(([k, v]) => [`result.${k}`, v]));
+export const saveStep = (ref, runId, step, result) =>
+  ifHeld(ref, runId, ["sending"], { step, ...resultFields(result), updatedAt: stamp() });
+// The chat message is sent by hand, so a finished post starts as "not sent".
+export const finishDone = (ref, runId, result) => ifHeld(ref, runId, ["sending"], {
+  state: "done", chatSent: false, ...resultFields(result), claim: FieldValue.delete(), updatedAt: stamp(),
+});
 
 const jobFolder = (jobsDir, id) => (JOB_ID.test(id) ? join(jobsDir, id) : null);
 const remove = (dir) => rmSync(dir, { recursive: true, force: true });
@@ -76,36 +152,43 @@ export function cleanFolders(jobsDir, maxAgeMs = 48 * 3600000, now = Date.now())
   return removed;
 }
 
-// One job from claim to ready or needs. `at(name)` marks the steps; a test
-// throws there to stand in for a crash, which leaves everything as it was.
-export async function runJob(ref, { handlers, jobsDir, runId, now = Date.now(), at = () => {} }) {
+// One job from claim to its end: making goes to ready, sending goes to done,
+// and either can stop at needs. `at(name)` marks the steps; a test throws there
+// to stand in for a crash, which leaves everything as it was.
+export async function runJob(ref, { handlers, senders = {}, jobsDir, runId, now = Date.now(), at = () => {} }) {
   const dir = jobFolder(jobsDir, ref.id);
   if (!dir) return "skipped";
-  const job = await claimJob(ref, { runId, now });
-  if (!job) return "skipped";
+  const sending = ["approved", "sending"].includes((await ref.get()).data()?.state);
+  const claimed = await (sending ? claimSend : claimJob)(ref, { runId, now });
+  if (!claimed) return "skipped";
+  const job = { ...claimed, id: ref.id };
   let crashed = null;
   const mark = (name) => { try { at(name); } catch (e) { crashed = e; throw e; } };
   mark("claimed");
-  const handler = handlers[job.type];
+  const handler = (sending ? senders : handlers)[job.type];
   if (!handler) { await finishNeeds(ref, runId, "notSupported"); return "needs"; }
   if (job.claim.attempt === 1) remove(dir); // "Try again" starts clean
   mkdirSync(dir, { recursive: true });
   mark("folder");
   const renew = setInterval(() => { renewClaim(ref, runId).catch(() => {}); }, 5 * 60000);
+  const save = async (step, result) => {
+    if (!(await saveStep(ref, runId, step, result))) throw new Error("The claim was lost.");
+  };
   let result;
   try {
-    result = await handler(job, { dir, at: mark });
+    result = await handler(job, { dir, at: mark, save });
   } catch (e) {
     if (e === crashed) throw e;
-    result = { needs: "error" };
+    result = { needs: sending ? "sendError" : "error" };
   } finally {
     clearInterval(renew);
   }
-  mark("beforeReady");
-  const state = result.needs ? "needs" : "ready";
+  mark(sending ? "beforeDone" : "beforeReady");
+  const state = result.needs ? "needs" : sending ? "done" : "ready";
   if (result.needs) await finishNeeds(ref, runId, result.needs);
-  else await finishReady(ref, runId, result.preview);
-  mark("afterReady");
+  else if (sending) await finishDone(ref, runId, result.result);
+  else await finishReady(ref, runId, result.preview, job.type);
+  mark(sending ? "afterDone" : "afterReady");
   remove(dir);
   return state;
 }

@@ -124,7 +124,7 @@ test("nobody but the owner loads the planner or can read a plan", async ({ brows
   const watch = async (email) => {
     const s = await open(browser, email);
     const asked = [];
-    s.p.on("request", (r) => { if (/planner-ui\.js|agent-jobs\.js/.test(r.url())) asked.push(r.url()); });
+    s.p.on("request", (r) => { if (/planner-ui\.js|planner-item\.js|agent-jobs\.js/.test(r.url())) asked.push(r.url()); });
     return { ...s, asked };
   };
   const check = async (s) => {
@@ -496,4 +496,125 @@ test("a day split saved on one screen cannot be saved again, and Back stops watc
   expect(a.errors, a.errors.join(" | ")).toEqual([]);
   await a.ctx.close();
   await b.ctx.close();
+});
+
+// ---------- Create one item ----------
+const seedCreate = (key, subject) => seedDocs({ ...klass(key, subject), [`lessonPlans/${key}-sec`]: plan(`${key}-sec`, {
+  days: [lesson("day111", 1, 3, day(7))],
+}) });
+const PREVIEW = {
+  title: "Module 1.3: <img src=x onerror=alert(1)>", section: "Sample Section", lesson: "Week 1 Day 3", points: 50, dueDate: "",
+  instructions: "Read it.", rubric: "", warnings: [], chatName: "Sample chat", chatUrl: "https://www.messenger.com/t/1",
+  message: "Sample message", keyFolder: "", files: [{ name: "sample.pdf", md5: "1", link: "https://drive.google.com/file/d/abc/view" }],
+};
+const item = (p) => p.locator("#planner-item");
+
+test("Create makes one job, and Send approves the preview that was shown", async ({ browser }) => {
+  await seedCreate("make", "E2E Make");
+  await awake();
+  let { ctx, p, errors } = await open(browser, OWNER, { viewport: { width: 375, height: 740 } });
+  await openClass(p, "E2E Make");
+  await p.locator('[data-planner-create="day111"]').click();
+  await p.locator("#planner-item-kind").selectOption("performance");
+  await p.locator("#planner-item-points").fill("2");
+  await p.locator("#planner-item-create").click();
+  await expect(p.locator("#planner-item-dialog .planner-dialog-message")).toContainText("at least 4");
+  await p.locator("#planner-item-kind").selectOption("module");
+  await p.locator("#planner-item-points").fill("50");
+  await p.locator("#planner-item-create").dblclick();
+  await expect(p.locator("#planner-item-text")).toHaveText("In line.");
+  const made = await jobsOf("make-sec");
+  expect(made).toHaveLength(1);
+  expect(made[0]).toMatchObject({ type: "makeItem", dayId: "day111", state: "waiting", params: { kind: "module", taskType: "", points: 50 } });
+
+  const at = `agentJobs/${made[0].id}`;
+  await seedDocs({ [at]: { state: "ready", preview: PREVIEW, previewHash: "h1" } });
+  await expect(item(p)).toContainText("Nothing is posted until you press Send");
+  await expect(item(p)).toContainText("<img src=x onerror=alert(1)>");
+  expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(375);
+  await p.locator("#planner-item-send").dblclick();
+  await expect(p.locator("#planner-item-text")).toContainText("Send is in line.");
+  expect(await readDoc(at)).toMatchObject({ state: "approved", approvedHash: "h1" });
+
+  // A problem after sending began offers no Cancel.
+  await seedDocs({ [at]: { state: "needs", reason: "The job stopped while sending. Try again.", sendStartedAt: new Date() } });
+  await expect(p.locator("#planner-item-retry")).toBeVisible();
+  await expect(p.locator("#planner-item-cancel")).toHaveCount(0);
+  await p.locator("#planner-item-retry").click();
+  await expect(p.locator("#planner-item-text")).toContainText("Send is in line.");
+
+  // The chat buttons stay until he says he sent it, also after a reload.
+  await seedDocs({ [at]: { state: "done", chatSent: false } });
+  await expect(item(p)).toContainText("The chat message is not sent yet.");
+  await ctx.close();
+  const later = await open(browser, OWNER, { viewport: { width: 375, height: 740 } });
+  p = later.p;
+  await openClass(p, "E2E Make");
+  await p.locator('[data-planner-create="day111"]').click();
+  await expect(p.locator("#planner-item-message")).toHaveValue("Sample message");
+  await expect(p.locator("#planner-item-chat")).toHaveAttribute("href", "https://www.messenger.com/t/1");
+  await p.locator("#planner-item-sent").click();
+  await expect(p.locator("#planner-item-create")).toBeVisible();
+  expect((await readDoc(at)).chatSent).toBe(true);
+  expect([...errors, ...later.errors], "page errors").toEqual([]);
+  await later.ctx.close();
+});
+
+test("New version cancels the old job, and a bad chat address opens nothing", async ({ browser }) => {
+  await seedCreate("again", "E2E Again");
+  const id = "C".repeat(20);
+  const job = (over) => ({
+    ownerEmail: OWNER, uid: "u", type: "makeItem", sectionId: "again-sec", dayId: "day111", createdAt: new Date(), updatedAt: new Date(),
+    params: { kind: "module", taskType: "", points: 50, dueDate: "", note: "" }, ...over,
+  });
+  await seedDocs({ [`agentJobs/${id}`]: job({ state: "ready", preview: PREVIEW, previewHash: "h1" }) });
+  const { ctx, p, errors } = await open(browser, OWNER);
+  await openClass(p, "E2E Again");
+  await p.locator('[data-planner-create="day111"]').click();
+  await p.locator("#planner-item-again").fill("Shorter, please");
+  await p.locator("#planner-item-new").click();
+  await expect(p.locator("#planner-item-text")).toBeVisible();
+  const jobs = await jobsOf("again-sec");
+  expect(jobs.find((j) => j.id === id).state).toBe("cancelled");
+  const next = jobs.find((j) => j.id !== id);
+  expect(next).toMatchObject({ state: "waiting", params: { note: "Shorter, please" } });
+
+  await seedDocs({ [`agentJobs/${next.id}`]: job({ state: "done", chatSent: false, preview: { ...PREVIEW, chatUrl: "https://evil.example/x" } }) });
+  await expect(p.locator("#planner-item-message")).toBeVisible();
+  await expect(p.locator("#planner-item-chat")).toHaveCount(0);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("Create on a phone shows its error, keeps keyboard focus, and offers the newest unsent message", async ({ browser }) => {
+  await seedCreate("phone", "E2E Phone");
+  await awake();
+  const { ctx, p, errors } = await open(browser, OWNER, { viewport: { width: 375, height: 640 } });
+  await openClass(p, "E2E Phone");
+  await p.locator('[data-planner-create="day111"]').click();
+  await expect(item(p)).toBeFocused();
+  await p.locator("#planner-item-points").fill("");
+  await p.locator("#planner-item-create").click();
+  const message = p.locator("#planner-item-dialog .planner-dialog-message");
+  await expect(message).toContainText("whole number");
+  await expect(message).toBeInViewport();
+  expect(await jobsOf("phone-sec")).toHaveLength(0);
+  await p.locator("#planner-item-points").fill("50");
+  await p.locator("#planner-item-create").click();
+  await expect(p.locator("#planner-item-text")).toBeVisible();
+  await expect(item(p)).toBeFocused();
+
+  const [made] = await jobsOf("phone-sec");
+  const posted = (text, at) => ({
+    ownerEmail: OWNER, uid: "u", type: "makeItem", sectionId: "phone-sec", dayId: "day111", state: "done", chatSent: false,
+    createdAt: new Date(at), updatedAt: new Date(at), params: {}, preview: { ...PREVIEW, message: text },
+  });
+  await seedDocs({
+    [`agentJobs/${"0".repeat(20)}`]: posted("Older message", Date.now() - 86400e3),
+    [`agentJobs/${made.id}`]: { state: "cancelled" },
+    [`agentJobs/${"z".repeat(20)}`]: posted("Newest message", Date.now()),
+  });
+  await expect(p.locator("#planner-item-message")).toHaveValue("Newest message");
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
 });

@@ -10,10 +10,11 @@ import {
   todayPH, addDays, weekdayOf, emptyPlan, proposeDates, postsForDay, dayStatus, behindDays,
   noClassMoves, applyNoClass, validateRows, mergeRows,
 } from "./lesson-plan.js?v=2";
-import { readBow } from "./bow-reader.js?v=2";
+import { readBow } from "./bow-reader.js?v=3";
 import {
   newJobId, createJob, watchJobs, watchStatus, cancelJob, retryJob, helperOffline, jobText,
-} from "./agent-jobs.js?v=2";
+} from "./agent-jobs.js?v=3";
+import { itemDialog } from "./planner-item.js?v=3";
 
 const FIELDS = ["ownerEmail", "sectionId", "term", "schoolYear", "termStart", "termEnd", "classDays", "noClass", "days"];
 const WEEKDAYS = [["Mon", 1], ["Tue", 2], ["Wed", 3], ["Thu", 4], ["Fri", 5], ["Sat", 6], ["Sun", 0]];
@@ -173,6 +174,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
       <div class="planner-actions">
         ${linked.map((p) => `<button type="button" class="secondary planner-btn" data-planner-post="${esc(p.id)}">Open: ${esc(p.title || "post")}</button>`).join("")}
         ${linked.length ? "" : `<button type="button" class="secondary planner-btn" data-planner-taught="${esc(d.id)}" aria-label="${d.taught ? "Unmark" : "Mark"} ${label(d)} taught">${d.taught ? "Not taught" : "Mark taught"}</button>`}
+        <button type="button" class="secondary planner-btn" data-planner-create="${esc(d.id)}" aria-label="Create for ${label(d)}">Create</button>
         <button type="button" class="secondary planner-btn" data-planner-edit="${esc(d.id)}" aria-label="Edit ${label(d)}">Edit</button>
       </div>
     </div>`;
@@ -210,6 +212,9 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
         render();
         $(`[data-planner-taught="${id}"]`)?.focus();
       };
+    });
+    host.querySelectorAll("[data-planner-create]").forEach((b) => {
+      b.onclick = () => itemDialog({ day: plan.days.find((d) => d.id === b.dataset.plannerCreate), ownerEmail, sectionId, openDialog });
     });
     host.querySelectorAll("[data-planner-edit]").forEach((b) => { b.onclick = () => editDialog(b.dataset.plannerEdit); });
   }

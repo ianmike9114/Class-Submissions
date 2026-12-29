@@ -28,3 +28,13 @@ describe("job wording", () => {
       .toBe("Needs you. Claude limit reached. Try again later.");
   });
 });
+
+describe("item job wording and checks", () => {
+  it("talks about files and sending, not about splitting", () => {
+    const say = (state) => jobText({ type: "makeItem", state }, false);
+    expect(say("working")).toBe("Working. The laptop is making the files.");
+    expect(say("ready")).toBe("Check it, then press Send.");
+    expect([say("approved"), say("sending")]).toEqual(["Send is in line.", "Sending."]);
+    expect(jobText({ type: "makeItem", state: "approved" }, true, "today")).toBe("Laptop offline. Last seen today.");
+  });
+});

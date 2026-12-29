@@ -42,6 +42,10 @@ export function checkSetup({ env, fileExists, isFolder, canWrite, findProgram, h
   add("claude", findProgram("claude") ? "" : "MISSING", "Install Claude Code and sign in once.");
 
   // For later runs (making modules); the helper starts without them.
+  add("LMS_MODULE_APP", env.LMS_MODULE_APP && isFolder(env.LMS_MODULE_APP) ? "" : "MISSING",
+    "Needed by Create: the ModuleGenerator app folder.", false);
+  add("helper-settings.json", env.LMS_PRIVATE_DIR && fileExists(resolve(env.LMS_PRIVATE_DIR, "helper-settings.json")) ? "" : "MISSING",
+    "Needed by Create: copy tools/lms-helper/helper-settings.example.json into LMS_PRIVATE_DIR and fill it in.", false);
   add("rclone", findProgram("rclone") ? "" : "MISSING", "Needed later, to upload files to Drive.", false);
   add("RCLONE_CONFIG", env.RCLONE_CONFIG ? "" : "MISSING", "Needed later, with rclone.", false);
   return results;

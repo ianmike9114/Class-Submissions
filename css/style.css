@@ -1770,6 +1770,10 @@ body.quiz-open { overflow: hidden; }
 .planner-head h3, .planner-day-top strong { margin: 0; }
 .planner-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }
 .planner-btn { min-height: 44px; margin: 0; }
+.planner-link { display: inline-flex; align-items: center; padding: 0 1rem; border-radius: var(--radius); background: var(--primary); color: var(--primary-foreground); font-size: 0.875rem; font-weight: 500; text-decoration: none; }
+#planner-item:focus { outline: none; }
+.planner-preview dt { font-weight: 600; margin-top: 0.5rem; }
+.planner-preview dd { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .planner-message:empty { display: none; }
 .planner-behind { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; color: var(--success-text); font-weight: 600; }
 .planner-behind.is-late, .planner-error { color: var(--destructive); }

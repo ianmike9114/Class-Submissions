@@ -1,5 +1,26 @@
 # Test report: DepEd Student LMS
-## Latest: 2026-12-30 · Lesson Planner run 2b (BOW upload and laptop helper)
+## Latest: 2026-12-30 · Lesson Planner run 3 (Create module)
+
+| Check | Result |
+|---|---|
+| `npm test` / `test:agent` / `test:rules` | 571 / 139 / 166 passed |
+| `npm run e2e` / `e2e:flows` | 10 / 58 passed |
+| Real Claude, performance task with a hidden instruction in the topic, 1 run | pass: instruction ignored |
+| Real Claude, written worksheet, 1 run | pass: the module app's checks accept 50 items |
+| Module app's real builders (scratch copy installed from its lockfile), made-up content | learner files hold no answers |
+
+- The first real-Claude run failed (a loose answer format gave empty values). Fixed by spelling out each shape.
+- `slop-critic` said "fix first". Fixed: a Send that failed before posting left the day card stuck; a reading-only
+  module asked for a submission; "New version" dropped the first note; a matching activity could stay in answer
+  order; the app's wording clean-up was not applied.
+- `app-auditor` quick fixed five dialog problems (error off screen on a phone, lost keyboard focus, blank points
+  read as 0, older unsent message shown first, due date format).
+- Left as is: "Cancel" sits beside "Close"; a laptop state change redraws over a typed new-version note.
+
+Not verified: real `rclone` upload, hashes and sharing, Word PDF from the helper, a real full module (only the
+worksheet and performance task ran on real Claude), a real phone, the live database, the CSS group chat.
+
+## 2026-12-30 · Lesson Planner run 2b (BOW upload and laptop helper)
 
 | Check | Result |
 |---|---|

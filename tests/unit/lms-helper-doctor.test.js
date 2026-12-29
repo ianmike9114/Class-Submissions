@@ -36,7 +36,7 @@ describe("helper setup check", () => {
   it("only warns about what later runs need", () => {
     const results = run({ ...good, RCLONE_CONFIG: "" }, { findProgram: (n) => n === "claude" });
     expect(bad(results)).toEqual([]);
-    expect(results.filter((r) => !r.ok).map((r) => r.name)).toEqual(["rclone", "RCLONE_CONFIG"]);
+    expect(results.filter((r) => !r.ok).map((r) => r.name)).toEqual(["LMS_MODULE_APP", "rclone", "RCLONE_CONFIG"]);
   });
   it("never prints a value or a path", () => {
     const env = { ...good, LMS_OWNER_EMAIL: "bad-value-123", LMS_HELPER_DIR: resolve(root, "secretfolder") };

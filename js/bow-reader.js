@@ -22,7 +22,7 @@ export async function readBow(file) {
   return { text, fileName: name.slice(0, 200), tables };
 }
 
-async function unzipEntry(bytes, wanted) {
+export async function unzipEntry(bytes, wanted) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const u16 = (at) => view.getUint16(at, true);
   const u32 = (at) => view.getUint32(at, true);

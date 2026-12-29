@@ -5,6 +5,8 @@ description: Send a generated learning module to a class on the Class Submission
 
 # LMS Module Publisher
 
+For a day card in the Lesson Planner, ian can use its Create button instead; this skill is for requests in chat.
+
 Authors a module, uploads it to Drive, and posts it on the LMS as a submittable **assignment** by default (a **material** only when asked). Scripts live in `tools/lms-agent/` (see its `README.md`). Run all commands from the repo root `D:\Desktop\DepEd-Student-LMS`.
 
 ## Hard rules

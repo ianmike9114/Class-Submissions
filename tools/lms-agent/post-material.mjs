@@ -27,12 +27,14 @@ export async function postMaterial({
   kind = "material", points, component = "written", due = "", fileTypes = "document",
   rubricLink = "", uploadLink = "", dryRun = false,
   answerKey = "", noAnswerKey = false, saveKeyImpl = saveKey, addTopicImpl = addTopic, planDay = "",
+  id = "", // the planner helper only: the job id, so a repeat cannot add a second post
 }) {
   if (!section || !title || !link) throw new Error("--section, --title and --link are required.");
   if (kind !== "material" && kind !== "assignment") throw new Error("--kind must be material or assignment.");
   const secSnap = await db.collection("sections").doc(section).get();
   if (!secSnap.exists) throw new Error(`Section ${section} not found.`);
-  const sec = assertOwned(secSnap.data(), `section ${section}`);
+  // The helper takes a class with no ownerEmail as the owner's, as the rules do.
+  const sec = assertOwned(id ? { ownerEmail: OWNER_EMAIL, ...secSnap.data() } : secSnap.data(), `section ${section}`);
   if (!sec.subjectId) throw new Error("Section has no subjectId.");
   // Same field set the site writes for a material (graded fields omitted on purpose).
   const base = {
@@ -82,7 +84,19 @@ export async function postMaterial({
     planDayLabel = `Week ${day.week} Day ${day.day}`;
   }
   if (dryRun) return { dryRun: true, payload, keyCount, newTopic, planDayLabel };
-  const ref = await db.collection("assignments").add(payload);
+  const posted = db.collection("assignments");
+  const ref = id ? posted.doc(id) : posted.doc();
+  let existed = false;
+  try {
+    await ref.create(payload);
+  } catch (e) {
+    if (!id || e.code !== 6) throw e; // 6 = already there
+    const old = (await ref.get()).data();
+    if (old.ownerEmail !== OWNER_EMAIL || old.sectionId !== section || old.planDay !== payload.planDay) {
+      throw new Error(`Post id ${id} is already used by another post. Nothing was changed.`);
+    }
+    existed = true; // carry on: the key, topic and markers may still be missing
+  }
   let keyError = null;
   if (key) { try { saveKeyImpl(ref.id, key, { title: payload.title }); } catch (e) { keyError = e; } }
   let topicError = null;
@@ -95,7 +109,7 @@ export async function postMaterial({
     ].filter(Boolean);
     throw new Error(`The ${kind} WAS posted (doc id ${ref.id}). Do NOT post it again.\n${failed.join("\n")}`);
   }
-  return { id: ref.id, payload, keyCount, newTopic, planDayLabel };
+  return { id: ref.id, payload, keyCount, newTopic, planDayLabel, ...(existed && { existed }) };
 }
 
 if (isMain(import.meta.url)) {

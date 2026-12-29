@@ -14,7 +14,7 @@ export const KINDS = ["module", "worksheet", "answer-key"];
 
 const clean = (v) => String(v).replace(/[\/:*?"<>|]/g, "-").trim();
 // Placeholders are whatever {names} the layout template uses; each must be supplied.
-const fill = (tpl, v) => tpl.replace(/\{(\w+)\}/g, (_, k) => {
+export const fill = (tpl, v) => tpl.replace(/\{(\w+)\}/g, (_, k) => {
   const val = v[k];
   if (val === undefined || val === null || val === "" || val === true) throw new Error(`--${k} is required.`);
   return clean(val);
@@ -31,7 +31,7 @@ export function wantsPdf(file, kind, noPdf) {
   return !noPdf && kind !== "answer-key" && /\.docx$/i.test(String(file));
 }
 
-async function convertToPdf(file, exec) {
+export async function convertToPdf(file, exec) {
   const out = join(mkdtempSync(join(tmpdir(), "lms-pdf-")), basename(file).replace(/\.docx$/i, ".pdf"));
   try {
     await exec("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", join(HERE, "docx-to-pdf.ps1"), "-Src", file, "-Out", out]);
