@@ -11,6 +11,7 @@ import { runCode } from "./runner.js?v=1";
 import { codeBlockHtml, highlightWithin } from "./highlight.js?v=1";
 import { CODE_LANGS, langOf } from "./code-langs.js?v=1";
 import { mountPreview } from "./webpreview.js?v=1";
+import { weekGroups } from "./topic-order.js?v=1";
 import { seededShuffle, quizDeadlineMs, servedQuestions, QUIZ_BREACH_LIMIT, isSplitWindow, hasSecondScreen } from "./quiz.js?v=9";
 import { RETURN_PENALTY, maxAfterReturns, penaltyNote } from "./grading.js?v=2";
 import { toast, friendlyError } from "./ui-feedback.js?v=2";
@@ -1100,10 +1101,18 @@ async function loadEverything() {
     (Array.isArray(sd.data().topics) ? sd.data().topics : []).forEach((t) => { if (!arr.includes(t)) arr.push(t); });
   }
 
+  // Week > Day order, only for a subject name whose every shown class has it on
+  // (the outline groups by name, so another teacher's class can share one).
+  const sectionDocById = new Map(hiddenInfo.sectionDocs.map((d) => [d.id, d.data()]));
+  const autoSubjects = new Set(subjectOrder);
+  for (const id of visibleSectionIds) {
+    if (sectionDocById.get(id)?.autoOrder !== true) autoSubjects.delete(sectionToSubject.get(id));
+  }
+
   // The outline / Up next / resubmission callout cover assignments and
   // materials only - quizzes have their own tab.
   const nonQuizBySubject = new Map([...assignmentsBySubject].map(([k, v]) => [k, v.filter((d) => !isQuizAssignment(d.data()))]));
-  renderOutline(nonQuizBySubject, subDocsByAssignment, topicOrderBySubject, doneMaterialIds);
+  renderOutline(nonQuizBySubject, subDocsByAssignment, topicOrderBySubject, doneMaterialIds, autoSubjects);
   renderUpNext(nonQuizBySubject, subDocsByAssignment, doneMaterialIds);
   renderNeedsResubmission(nonQuizBySubject, subDocsByAssignment);
   updateQuizTabCount(quizzesToTake);
@@ -1147,7 +1156,19 @@ function shortDate(iso) {
 // bar; each item shows a type icon (material vs graded work - two "Module 2"s
 // are no longer indistinguishable), a short due date, and one status chip.
 // Built entirely from data loadEverything() already fetched - no extra reads.
-function renderOutline(assignmentsBySubject, subDocsByAssignment, topicOrderBySubject, doneMaterialIds = new Set()) {
+// Weeks the learner opened or closed, kept across live redraws.
+const weekOpen = new Map(); // "subject|week" -> open
+const weekKey = (week) => `${week.closest(".outline-subject").dataset.subject}|${week.dataset.week}`;
+
+// Work still waiting on the learner: returned, not yet past due, or unread.
+function needsAttention(d, subDocsByAssignment, doneMaterialIds) {
+  const a = d.data();
+  if (a.type === "material") return !doneMaterialIds.has(d.id);
+  const sub = subDocsByAssignment.get(d.id);
+  return sub ? sub.data().status === "returned" : !isPastDue(a);
+}
+
+function renderOutline(assignmentsBySubject, subDocsByAssignment, topicOrderBySubject, doneMaterialIds = new Set(), autoSubjects = new Set()) {
   const body = el("course-outline-body");
   const outline = el("course-outline");
   const isPhone = window.matchMedia("(max-width: 640px)").matches;
@@ -1204,21 +1225,13 @@ function renderOutline(assignmentsBySubject, subDocsByAssignment, topicOrderBySu
         </span>
         <span class="outline-progress"><span class="outline-progress-bar" style="width:${pct}%"></span></span>
       </summary>`;
-    // A lone "General" group renders flat (no lesson dropdown) - labelling it
-    // would just be noise.
-    const flat = byLesson.size === 1 && orderedLessons[0] === "General";
-    for (const lesson of orderedLessons) {
-      const docs = byLesson.get(lesson);
-      if (!flat) {
-        html += `<details class="outline-lesson" open>
-          <summary class="outline-lesson-head"><span>${esc(lesson)}</span><span class="muted">${docs.length}</span></summary>`;
-      }
-      for (const d of docs) {
-        const a = d.data();
-        const isMaterial = a.type === "material";
-        const st = itemStatus(a, subDocsByAssignment.get(d.id), doneMaterialIds.has(d.id));
-        navOrder.push({ id: d.id, subject: subjectName });
-        html += `<button type="button" class="outline-item" data-jump="${esc(d.id)}" data-title="${esc(a.title)}">
+    // One item row; also records the drawn order for Prev/Next.
+    const itemHtml = (d) => {
+      const a = d.data();
+      const isMaterial = a.type === "material";
+      const st = itemStatus(a, subDocsByAssignment.get(d.id), doneMaterialIds.has(d.id));
+      navOrder.push({ id: d.id, subject: subjectName });
+      return `<button type="button" class="outline-item" data-jump="${esc(d.id)}" data-title="${esc(a.title)}">
           <span class="outline-item-icon" title="${isMaterial ? "Material (read)" : "Assignment (submit)"}" aria-hidden="true">${isMaterial ? "&#128196;" : "&#9998;"}</span>
           <span class="outline-item-main">
             <span class="outline-item-title">${esc(a.title)}</span>
@@ -1226,8 +1239,39 @@ function renderOutline(assignmentsBySubject, subDocsByAssignment, topicOrderBySu
           </span>
           <span class="chip chip-${st.key}">${st.label}</span>
         </button>`;
+    };
+    // A lone "General" group renders flat (no lesson dropdown) - labelling it
+    // would just be noise.
+    const flat = byLesson.size === 1 && orderedLessons[0] === "General";
+    const lessonHtml = (lesson) => {
+      const docs = byLesson.get(lesson);
+      if (flat) return docs.map(itemHtml).join("");
+      return `<details class="outline-lesson" open>
+          <summary class="outline-lesson-head"><span>${esc(lesson)}</span><span class="muted">${docs.length}</span></summary>
+          ${docs.map(itemHtml).join("")}</details>`;
+    };
+
+    if (!autoSubjects.has(subjectName)) {
+      for (const lesson of orderedLessons) html += lessonHtml(lesson);
+    } else {
+      const groups = weekGroups([...byLesson.keys()], managed);
+      const weeks = groups.filter((g) => g.week !== null);
+      const busy = new Set(weeks.filter((g) => g.topics.some((t) =>
+        byLesson.get(t.name).some((d) => needsAttention(d, subDocsByAssignment, doneMaterialIds)))));
+      if (!busy.size && weeks.length) busy.add(weeks[weeks.length - 1]);
+      for (const g of groups) {
+        if (g.week === null) {
+          for (const t of g.topics) html += lessonHtml(t.name);
+          continue;
+        }
+        // One dayless topic is the week itself, not a week inside a week.
+        const single = g.topics.length === 1 && g.topics[0].day === null;
+        const open = weekOpen.get(`${subjectName}|${g.week}`) ?? busy.has(g);
+        const count = g.topics.reduce((n, t) => n + byLesson.get(t.name).length, 0);
+        html += `<details class="outline-week" data-week="${g.week}"${open ? " open" : ""}>
+          <summary class="outline-week-head"><span class="outline-week-title">${esc(single ? g.topics[0].name : `Week ${g.week}`)}</span><span class="muted">${count}</span></summary>
+          ${single ? byLesson.get(g.topics[0].name).map(itemHtml).join("") : g.topics.map((t) => lessonHtml(t.name)).join("")}</details>`;
       }
-      if (!flat) html += `</details>`;
     }
     html += `</details>`;
   }
@@ -1372,6 +1416,9 @@ function renderNeedsResubmission(assignmentsBySubject, subDocsByAssignment) {
 // panel (the outline is the page's primary navigation now - cards stay
 // hidden until opened from here).
 el("course-outline").addEventListener("click", (e) => {
+  // A summary click fires before the toggle, so the new state is !open.
+  const week = e.target.closest("summary.outline-week-head")?.parentElement;
+  if (week) weekOpen.set(weekKey(week), !week.open);
   const btn = e.target.closest("[data-jump]");
   if (!btn) return;
   openAssignment(btn.dataset.jump);
@@ -1424,6 +1471,7 @@ function openAssignment(assignmentId) {
     // Expand the item's subject + lesson dropdowns so the active row is visible.
     for (let p = item.parentElement; p && p !== body; p = p.parentElement) {
       if (p.tagName === "DETAILS") p.open = true;
+      if (p.classList.contains("outline-week")) weekOpen.set(weekKey(p), true);
     }
   }
   // On a phone the outline sits above the detail panel (a real collapsible
@@ -1471,6 +1519,18 @@ function filterAssignments() {
       const any = !!lesson.querySelector(".outline-item:not(.hidden)");
       lesson.classList.toggle("hidden", !any);
       if (q && any) lesson.open = true;
+    });
+    // A week with a hit opens while searching and goes back afterwards.
+    group.querySelectorAll(".outline-week").forEach((week) => {
+      const any = !!week.querySelector(".outline-item:not(.hidden)");
+      week.classList.toggle("hidden", !any);
+      if (q) {
+        week.dataset.wasOpen ??= week.open ? "1" : "";
+        if (any) week.open = true;
+      } else if (week.dataset.wasOpen !== undefined) {
+        week.open = week.dataset.wasOpen === "1";
+        delete week.dataset.wasOpen;
+      }
     });
     group.classList.toggle("hidden", !anyVisible);
     if (q && anyVisible) group.open = true;

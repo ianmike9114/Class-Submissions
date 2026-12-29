@@ -1281,3 +1281,141 @@ test("only the owner, viewing their own classes, sees the automatic order checkb
   expect(owner.errors, owner.errors.join(" | ")).toEqual([]);
   await owner.ctx.close();
 });
+
+// ---------- learner outline: Week > Day (every shown section has autoOrder) ----------
+// A new learner approved into the given classes: {sectionId: {subject, autoOrder, topics}}.
+async function learnerIn(browser, key, classes, docs = {}, options = {}) {
+  const email = `${key}@test.com`;
+  const s = await openAs(browser, email, "Learner Sample", options);
+  await s.p.waitForURL(/student\.html/);
+  const uid = await s.p.evaluate(async () => {
+    const { auth } = await import("/js/firebase-config.js");
+    await auth.authStateReady();
+    return auth.currentUser.uid;
+  });
+  const seed = {};
+  for (const [id, c] of Object.entries(classes)) {
+    seed[`subjects/${id}-sub`] = { name: c.subject, gradeLevel: "Grade 10", schoolYear: "2026-2027", term: "Term 2", archived: false, ownerEmail: OWNER, ownerName: "Owner Fake" };
+    seed[`sections/${id}`] = { subjectId: `${id}-sub`, sectionName: `Section ${id}`, ownerEmail: OWNER, topics: c.topics || [], autoOrder: c.autoOrder === true };
+    seed[`enrollments/${id}_${uid}`] = { studentUID: uid, studentName: "Learner Sample", studentEmail: email, subjectId: `${id}-sub`, subjectName: c.subject, teacherName: "Owner Fake", sectionId: id, sectionName: `Section ${id}`, ownerEmail: OWNER, status: "approved", seen: true };
+  }
+  for (const [path, data] of Object.entries(docs)) seed[path] = typeof data === "function" ? data(uid) : data;
+  await seedDocs(seed);
+  await s.p.reload();
+  await expect(s.p.locator(".outline-subject").first()).toBeAttached({ timeout: 15000 });
+  return { ...s, uid };
+}
+
+const item = (sectionId, title, lesson, createdAt, extra = {}) => ({ sectionId, ownerEmail: OWNER, title, lesson, createdAt, type: "material", ...extra });
+const work = (sectionId, title, lesson, createdAt, dueDate) => item(sectionId, title, lesson, createdAt, { type: "assignment", totalPoints: 10, dueDate, component: "written", allowedFileTypes: "any" });
+const threePosts = (id) => ({
+  [`assignments/${id}-a`]: item(id, "Post A", "Week 2 Day 1", 1000),
+  [`assignments/${id}-b`]: item(id, "Post B", "Week 10", 2000),
+  [`assignments/${id}-c`]: item(id, "Post C", "Week 1 Day 3", 3000),
+});
+const stored = ["Week 2 Day 1", "Week 10", "Week 1 Day 3"];
+
+async function openOutline(p, subject) {
+  const outline = p.locator("#course-outline");
+  if (!(await outline.evaluate((d) => d.open))) await outline.locator("> summary").click();
+  const group = p.locator(`.outline-subject[data-subject="${subject}"]`);
+  if (!(await group.evaluate((d) => d.open))) await group.locator("> summary").click();
+  return group;
+}
+const week = (group, n) => group.locator(`.outline-week[data-week="${n}"]`);
+const isOpen = (locator) => locator.evaluate((d) => d.open);
+const titles = (group) => group.locator(".outline-item-title");
+
+for (const [label, viewport] of [["desktop", { width: 1280, height: 800 }], ["a 375px phone", { width: 375, height: 740 }]]) {
+  test(`learner outline on ${label}: weeks and days in order, Next follows it`, async ({ browser }) => {
+    const id = `out-${viewport.width}`;
+    const { ctx, p, errors } = await learnerIn(browser, id, { [id]: { subject: "E2E Outline", autoOrder: true, topics: stored } }, threePosts(id), { viewport });
+    const group = await openOutline(p, "E2E Outline");
+    await expect(titles(group)).toHaveText(["Post C", "Post A", "Post B"]);
+    await expect(group.locator(".outline-week-title")).toHaveText(["Week 1", "Week 2", "Week 10"]);
+    await expect(week(group, 1).locator(".outline-lesson-head span").first()).toHaveText("Week 1 Day 3");
+    await expect(week(group, 10).locator(".outline-lesson")).toHaveCount(0); // one dayless topic is drawn once
+    expect(await p.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+    await group.locator(".outline-item", { hasText: "Post C" }).click();
+    await p.locator("[data-nav-next]").click();
+    await expect(p.locator(".card.is-open")).toContainText("Post A");
+    expect(errors, errors.join(" | ")).toEqual([]);
+    await ctx.close();
+  });
+}
+
+test("learner outline: search opens a closed week and closes it again", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "seek", { seek: { subject: "E2E Seek", autoOrder: true } }, threePosts("seek"));
+  const group = await openOutline(p, "E2E Seek");
+  await week(group, 2).locator("> summary").click();
+  expect(await isOpen(week(group, 2))).toBe(false);
+  await p.fill("#assignment-search", "Post A");
+  await expect(group.locator(".outline-item", { hasText: "Post A" })).toBeVisible();
+  await expect(week(group, 10)).toBeHidden();
+  await p.fill("#assignment-search", "");
+  await expect(week(group, 10)).toBeVisible();
+  expect(await isOpen(week(group, 2))).toBe(false);
+  expect(await isOpen(week(group, 10))).toBe(true);
+  await ctx.close();
+});
+
+test("learner outline: a class without automatic order keeps the old order", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "plain", { plain: { subject: "E2E Plain", topics: stored } }, threePosts("plain"));
+  const group = await openOutline(p, "E2E Plain");
+  await expect(titles(group)).toHaveText(["Post A", "Post B", "Post C"]);
+  await expect(group.locator(".outline-week")).toHaveCount(0);
+  await expect(group.locator("details.outline-lesson")).toHaveCount(3);
+  await ctx.close();
+});
+
+test("learner outline: two classes with one subject name, only one automatic, keep the old order", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "twin", {
+    "twin-a": { subject: "E2E Twin", autoOrder: true, topics: ["Week 10"] },
+    "twin-b": { subject: "E2E Twin", topics: ["Week 1"] },
+  }, {
+    "assignments/twin-1": item("twin-a", "Twin Ten", "Week 10", 1000),
+    "assignments/twin-2": item("twin-b", "Twin One", "Week 1", 2000),
+  });
+  const group = await openOutline(p, "E2E Twin");
+  await expect(group.locator(".outline-week")).toHaveCount(0);
+  await expect(titles(group)).toHaveText(["Twin Ten", "Twin One"]);
+  await ctx.close();
+});
+
+test("learner outline: weeks with work to do start open and stay as the learner left them", async ({ browser }) => {
+  const { ctx, p, errors } = await learnerIn(browser, "todo", { todo: { subject: "E2E Todo", autoOrder: true } }, {
+    "assignments/todo-1": work("todo", "Returned Work", "Week 1", 1000, "2020-01-10"),
+    "assignments/todo-2": work("todo", "Old Missing", "Week 2", 2000, "2020-01-17"),
+    "assignments/todo-3": work("todo", "This Week", "Week 3", 3000, "2099-01-01"),
+    "submissions/todo-sub": (uid) => ({ studentUID: uid, studentName: "Learner Sample", assignmentId: "todo-1", sectionId: "todo", ownerEmail: OWNER, status: "returned", finalGrade: { feedback: "Fix it" }, link: "https://docs.google.com/document/d/x/edit" }),
+  });
+  const group = await openOutline(p, "E2E Todo");
+  expect(await isOpen(week(group, 1))).toBe(true);
+  expect(await isOpen(week(group, 2))).toBe(false);
+  expect(await isOpen(week(group, 3))).toBe(true);
+  await week(group, 2).locator("> summary").click();
+  await week(group, 3).locator("> summary").click();
+
+  await seedDocs({
+    "assignments/todo-4": work("todo", "Fresh Post", "Week 4", 4000, "2099-01-01"),
+    "sections/todo": { assignmentsVersion: Date.now() },
+  });
+  await expect(p.locator('.outline-item[data-title="Fresh Post"]')).toBeAttached({ timeout: 15000 });
+  const after = await openOutline(p, "E2E Todo");
+  expect(await isOpen(week(after, 2))).toBe(true);
+  expect(await isOpen(week(after, 3))).toBe(false);
+  expect(await isOpen(week(after, 4))).toBe(true);
+  expect(errors, errors.join(" | ")).toEqual([]);
+  await ctx.close();
+});
+
+test("learner outline: with nothing left to do only the last week starts open", async ({ browser }) => {
+  const { ctx, p } = await learnerIn(browser, "done", { done: { subject: "E2E Done", autoOrder: true } }, {
+    "assignments/done-1": work("done", "Old One", "Week 1", 1000, "2020-01-10"),
+    "assignments/done-2": work("done", "Old Two", "Week 2", 2000, "2020-01-17"),
+  });
+  const group = await openOutline(p, "E2E Done");
+  expect(await isOpen(week(group, 1))).toBe(false);
+  expect(await isOpen(week(group, 2))).toBe(true);
+  await ctx.close();
+});

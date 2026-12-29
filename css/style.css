@@ -1171,6 +1171,31 @@ details.outline-subject[open] > summary .outline-subject-name::before { transfor
 details.outline-subject > :not(summary) { margin: 0 0.5rem; }
 details.outline-subject[open] { padding-bottom: 0.4rem; }
 
+/* Week level (automatic order only): holds that week's days. */
+details.outline-week { margin: 0.35rem 0.5rem; }
+details.outline-week > summary.outline-week-head {
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  min-height: 2.25rem;
+  margin: 0;
+  padding: 0.3rem 0.25rem;
+  list-style: none;
+  font-size: 0.9rem;
+  font-weight: 600;
+  border-bottom: 1px solid var(--gray-border);
+}
+details.outline-week > summary.outline-week-head::-webkit-details-marker { display: none; }
+.outline-week-head::before {
+  content: "▸";
+  color: var(--blue);
+  transition: transform 0.15s ease;
+}
+details.outline-week[open] > summary.outline-week-head::before { transform: rotate(90deg); }
+.outline-week-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+details.outline-week > details.outline-lesson { margin-left: 0.75rem; }
+
 details.outline-lesson { margin: 0.15rem 0 0.35rem; }
 details.outline-lesson > summary.outline-lesson-head {
   cursor: pointer;
