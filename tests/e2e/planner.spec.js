@@ -279,6 +279,8 @@ test("typed rows become dated cards, and No class moves them", async ({ browser 
 
   // Free a No class date: lessons stay where they are.
   await p.locator("#planner-noclass").click();
+  const saved44 = await p.locator("#planner-noclass-dialog summary").boundingBox();
+  expect(saved44.height).toBeGreaterThanOrEqual(44);
   await p.locator("#planner-noclass-dialog summary").click();
   await p.locator('[data-planner-unoff="2030-07-03"]').click();
   await expect(p.locator("#planner-noclass-dialog")).toHaveCount(0);

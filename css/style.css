@@ -1787,4 +1787,7 @@ body.quiz-open { overflow: hidden; }
 .planner-dialog::backdrop { background: oklch(0 0 0 / 50%); }
 .planner-weekdays { border: 1px solid var(--border); border-radius: var(--radius); display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; }
 .planner-weekdays label { display: flex; align-items: center; gap: 0.35rem; min-height: 44px; margin: 0; font-weight: normal; }
-.planner-weekdays input { width: auto; margin: 0; }
+.planner-weekdays input { width: auto; min-height: 0; margin: 0; }
+.planner-dialog summary { min-height: 44px; display: flex; align-items: center; gap: 0.35rem; cursor: pointer; }
+.planner-dialog summary::before { content: "▸"; }
+.planner-dialog details[open] > summary::before { content: "▾"; }
