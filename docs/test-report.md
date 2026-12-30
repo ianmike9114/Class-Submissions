@@ -1,5 +1,25 @@
 # Test report: DepEd Student LMS
-## Latest: 2026-12-30 · Lesson Planner run 3 (Create module)
+## Latest: 2026-12-30 · Lesson Planner run 4 (Check all)
+
+| Check | Result |
+|---|---|
+| `npm test` / `test:agent` / `test:rules` | 583 / 187 / 166 passed |
+| `npm run e2e` / `e2e:flows` (existing tests only) | 10 / 58 passed |
+| `test:claude:check`, real Claude on four made-up worksheet images, 1 run | pass: full, half, blurry skipped, hidden instruction ignored, secret file not repeated |
+| `slop-critic` | "fix first": stuck publish, redraw wiping typing, edit swallowed during a save, swallowed activity error. Fixed |
+| `app-auditor` quick (stubbed harness, 375 px) | six findings on the table screen. Fixed |
+
+| Acceptance | Test (`tests/agent/planner-check.test.js`) |
+|---|---|
+| Undo covers every row after a crash and retry | "Undo covers every row after a crash at ... and a retry" (6 points) |
+| Changed work is never scored | "never scores work changed after the check, even a row the teacher edited" |
+| Publish refused when the table changed on another screen | "publishes nothing when the table changed after the approval"; page side checked only with a throwaway stubbed script |
+
+**Missing:** no page (e2e) tests and no new rules or wording tests for Check all, and `teacher.js?v=` is not bumped.
+A privacy guard refused the command that added them. Not verified: the screen signed in against an emulator, a real
+phone, real handwriting, PDF reading, the live Test Section.
+
+## 2026-12-30 · Lesson Planner run 3 (Create module)
 
 | Check | Result |
 |---|---|

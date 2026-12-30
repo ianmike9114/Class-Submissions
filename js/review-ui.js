@@ -19,7 +19,7 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
   const w = {
     id: newJobId(), jobs: null, undoable: [], followed: null, followId: "", stopFollow: null,
     review: null, stopReview: null, reviewId: "", rows: [], rev: 0, sent: null, loads: 0, queue: Promise.resolve(),
-    dirty: false, failed: false, seen: 0, drawn: "", message: "", unfinished: new Set(),
+    dirty: false, failed: false, saves: 0, seen: 0, drawn: "", message: "", unfinished: new Set(),
   };
   let alive = true;
   host.innerHTML = `<div class="planner-head"><h3>Check all</h3>
@@ -29,9 +29,15 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
     <div id="review-body">Loading…</div>`;
   const body = host.querySelector("#review-body");
   const $ = (sel) => body.querySelector(sel);
-  const say = (text) => { w.message = text; host.querySelector("#review-message").textContent = text; };
+  // Said at the top and beside the buttons: a long table puts them screens apart.
+  const say = (text) => {
+    w.message = text;
+    host.querySelector("#review-message").textContent = text;
+    const near = $("#review-note");
+    if (near) near.textContent = text;
+  };
   host.querySelector("#review-back").onclick = () => {
-    if ((w.dirty || w.failed) && !confirm("Leave without saving your last change?")) return;
+    if ((w.dirty || w.saves || w.failed) && !confirm("Leave without saving your last change?")) return;
     onBack();
   };
 
@@ -127,14 +133,20 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
     if (key === w.drawn) return;
     w.drawn = key;
     if (!job) return drawStart();
-    if (job.state === "done") return drawDone(job);
-    if (job.type === "checkAll" && ["ready", "needs", "approved"].includes(job.state)) return drawTable(job, text, old);
+    if (job.state === "done") { drawDone(job); return focusState(); }
+    if (job.type === "checkAll" && ["ready", "needs", "approved"].includes(job.state)) { drawTable(job, text, old); return focusState(); }
     const progress = job.state === "working" && job.progress ? ` Checked ${job.progress.done} of ${job.progress.total}.` : "";
-    body.innerHTML = `<p id="review-state">${esc(text + progress)}</p><div class="planner-actions">
+    body.innerHTML = `<p id="review-state" role="status" tabindex="-1">${esc(text + progress)}</p><div class="planner-actions">
       ${job.state === "needs" ? '<button type="button" class="planner-btn" id="review-retry">Try again</button>' : ""}
       ${["waiting", "needs"].includes(job.state) && !job.sendStartedAt && !job.step ? '<button type="button" class="secondary planner-btn" id="review-cancel">Cancel</button>' : ""}</div>`;
     act("#review-retry", () => retryJob(job.id), "It cannot be tried again.");
     act("#review-cancel", () => (job.type === "checkAll" ? cancelCheck(job.id) : cancelJob(job.id)), "It already started.");
+    focusState();
+  }
+
+  // After a redraw took the focused button away, a screen reader starts at what happened.
+  function focusState() {
+    if (document.activeElement === document.body) $("#review-state")?.focus({ preventScroll: true });
   }
 
   const undoButtons = () => w.undoable.map((j) => `<button type="button" class="secondary planner-btn" data-undo="${esc(j.id)}">Undo this publish (${plural(j.result?.published || 0, "score")}, ${esc(when(j.updatedAt?.toMillis?.() || Date.now()))})</button>`).join("");
@@ -163,7 +175,7 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
       : [`Published ${r.published || 0}.`, r.skipped !== undefined && `Skipped ${r.skipped}.`,
         r.changed !== undefined && `Changed after the check, left pending: ${r.changed}.`,
         r.notPublished && `Not published: ${r.notPublished}.`].filter(Boolean).join(" ");
-    body.innerHTML = `<p id="review-state">${esc(text)}</p><div class="planner-actions">${undo ? "" : undoButtons()}
+    body.innerHTML = `<p id="review-state" role="status" tabindex="-1">${esc(text)}</p><div class="planner-actions">${undo ? "" : undoButtons()}
       <button type="button" class="secondary planner-btn" id="review-close">Close</button></div>`;
     act("#review-close", () => { w.stopFollow?.(); Object.assign(w, { followId: "", followed: null, stopFollow: null }); w.drawn = ""; draw(); }, "");
     wireUndo();
@@ -172,9 +184,9 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
   function rowHtml(r, i, editable) {
     if (r.locked) return `<div class="planner-row" data-row="${i}"><p class="planner-wide">${esc(r.reason)}</p></div>`;
     const off = editable ? "" : " disabled";
-    return `<div class="planner-row" data-row="${i}">
+    return `<div class="planner-row" data-row="${i}" role="group" aria-label="${esc(r.name || "Learner")}">
       <p class="planner-wide"><strong>${esc(r.name || "Learner")}</strong> · ${r.total ? `${r.done} of ${r.total} done` : "not counted"}${r.reason ? ` · ${esc(r.reason)}` : ""}${r.note ? `<br />${esc(r.note)}` : ""}</p>
-      <label>Score (of ${esc(r.max)})<input type="number" data-field="score" min="0" max="${esc(r.max)}" value="${esc(r.score ?? "")}"${off} /></label>
+      <label>Score (of ${esc(r.max)})<input type="number" inputmode="decimal" data-field="score" min="0" max="${esc(r.max)}" value="${esc(r.score ?? "")}"${off} /></label>
       <label>Action<select data-field="action"${off}><option value="publish"${r.action === "publish" ? " selected" : ""}>Publish</option><option value="skip"${r.action === "skip" ? " selected" : ""}>Skip (stays pending)</option></select></label>
       <label class="planner-wide">Feedback<textarea data-field="feedback" maxlength="500"${off}>${esc(r.feedback)}</textarea></label>
     </div>`;
@@ -190,10 +202,12 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
       return rows && `<h4>${esc(a.title || "Activity")}</h4>${rows}`;
     }).join("");
     const empty = job.state === "ready" && !w.rows.length;
-    body.innerHTML = `<p id="review-state">${esc(empty ? "No work is waiting." : text)}</p>
+    body.innerHTML = `<p id="review-state" role="status" tabindex="-1">${esc(empty ? "No work is waiting." : text)}</p>
       ${job.preview?.more ? '<p class="muted">There is more work than one check holds. Run Check all again after publishing.</p>' : ""}
       ${old && !sent ? '<p class="muted">This check is more than 24 hours old.</p>' : ""}
       ${groups}
+      <p id="review-note" class="planner-message">${esc(w.message)}</p>
+      <p id="review-fix" class="planner-error" role="alert" hidden></p>
       <div class="planner-actions">
         ${job.state === "ready" && !old && !empty ? '<button type="button" class="planner-btn" id="review-publish">Publish</button>' : ""}
         ${old && !sent && job.state !== "approved" ? '<button type="button" class="planner-btn" id="review-again">Check again</button>' : ""}
@@ -206,7 +220,15 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
       if (!button) return;
       const count = w.rows.filter((r) => r.action === "publish" && !r.locked).length;
       button.textContent = `Publish ${plural(count, "score")}`;
-      button.disabled = !count || w.failed || w.rows.some((r) => !r.locked && badScore(r));
+      const bad = w.rows.map((r, i) => (!r.locked && badScore(r) ? i : -1)).filter((i) => i >= 0);
+      button.disabled = !count || w.failed || bad.length > 0;
+      body.querySelectorAll('[data-field="score"]').forEach((input) => {
+        input.setAttribute("aria-invalid", String(bad.includes(Number(input.closest("[data-row]").dataset.row))));
+      });
+      const fix = $("#review-fix");
+      fix.hidden = !bad.length;
+      fix.textContent = bad.length
+        ? `${plural(bad.length, "score")} to fix before publishing: ${bad.map((i) => `${w.rows[i].name} (0 to ${w.rows[i].max})`).join(", ")}.` : "";
     };
     label();
     body.querySelectorAll("[data-row]").forEach((box) => box.querySelectorAll("[data-field]").forEach((input) => {
@@ -221,6 +243,7 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
     // One save at a time, each with the table's number from the one before.
     function save() {
       w.dirty = true;
+      w.saves++;
       const id = job.id;
       w.queue = w.queue.then(async () => {
         if (w.reviewId !== id || !w.dirty) return;
@@ -242,7 +265,7 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
             : "Couldn't save your change. Check your connection, then change it again.");
         }
         label();
-      });
+      }).finally(() => { w.saves--; });
     }
     act("#review-publish", async () => {
       const loads = w.loads;
