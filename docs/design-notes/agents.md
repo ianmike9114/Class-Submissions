@@ -139,7 +139,8 @@ Drive folder (`LMS_BACKUP_DIR`, default `G:\My Drive\LMS Backups\`), one `YYYY-M
 
 "Check all" runs `tools/lms-agent/pending.mjs` (read-only; selects only `assignmentId`/`sectionId` so photo-heavy
 submission docs are never downloaded; skips quizzes/materials), then grades each assignment in turn and shows one
-combined review table. Nothing is published until ian says OK. His corrections are appended (no student names) to
+combined review table. `--section "<name or id>"` (case-insensitive name, or exact id) limits the list to one class
+("check STEM 12"); no flag lists everything. Nothing is published until ian says OK. His corrections are appended (no student names) to
 `.claude/Skills/lms-auto-grader/references/calibration.md`, which every run reads first. Unit test: `tests/unit/pending.test.js`.
 
 ## Lesson plan days
@@ -154,3 +155,7 @@ lock. Setup: `tools/lms-helper/README.md`; job rules: `lesson-planner.md`.
 ## Planner posts
 The planner's Create and Send post through `post-material.mjs` with a fixed id (the job id). Its leak check
 also reads the preview's rubric, chat message and file links.
+
+**Check all from the page (run 4).** The laptop helper reuses `pending.mjs`, `subs-pull.mjs`, `grade-publish.mjs`
+and `grade-undo.mjs`. Publishing now writes each undo line *before* the score. See
+`lesson-planner.md`, "Check all".

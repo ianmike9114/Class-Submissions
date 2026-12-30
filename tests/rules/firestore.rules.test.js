@@ -1508,6 +1508,16 @@ describe("lesson planner collections", () => {
     await assertSucceeds(getDocs(query(collection(owner(), "agentJobs"), where("ownerEmail", "==", SUPER_ADMIN))));
   });
 
+  it("a publish that stopped midway can only be approved again, and a failed undo retried", async () => {
+    await seed("agentJobs/" + JOB, stored("needs", { type: "checkAll", step: "publishing", sendStartedAt: new Date() }));
+    await seed("agentReviews/" + JOB, review());
+    await assertFails(updateDoc(jobRef(owner()), moveTo("cancelled")));
+    await assertFails(updateDoc(jobRef(owner()), moveTo("waiting")));
+    await assertSucceeds(updateDoc(jobRef(owner()), { ...moveTo("approved"), approvedReviewRev: 1 }));
+    await seed("agentJobs/" + JOB, stored("needs", { type: "undoPublish", params: { jobId: DONE_CHECK } }));
+    await assertSucceeds(updateDoc(jobRef(owner()), moveTo("waiting")));
+  });
+
   it("agentReviews: edit only while ready with rev + 1, approve needs the current rev", async () => {
     const reviewRef = () => doc(owner(), "agentReviews", JOB);
     const edit = (rev) => ({ rows: [{ id: "a", score: 2 }], rev, updatedAt: serverTimestamp() });

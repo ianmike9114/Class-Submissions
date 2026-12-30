@@ -14,6 +14,7 @@
     "helper": "node tools/lms-helper/helper.mjs",
     "helper:doctor": "node tools/lms-helper/doctor.mjs",
     "test:claude": "node tests/agent/real-claude.manual.mjs",
+    "test:claude:check": "node tests/agent/real-check.manual.mjs",
     "e2e": "playwright test",
     "bump": "node scripts/bump-version.mjs",
     "e2e:flows": "firebase emulators:exec --only auth,firestore --project demo-lms-e2e \"playwright test -c playwright.flows.config.js\"",

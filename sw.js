@@ -22,7 +22,7 @@
  * activate handler deletes every cache that isn't the current one.
  */
 
-const CACHE_NAME = "class-submissions-v72";
+const CACHE_NAME = "class-submissions-v73";
 
 self.addEventListener("install", () => {
   // Activate this worker as soon as it's installed, don't wait for old tabs

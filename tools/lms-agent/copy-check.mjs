@@ -11,6 +11,10 @@ export const FLAG_TEXT = {
   "photo-reused-in-submission": "The same photo appears more than once in one submission.",
 };
 
+// What was graded. submittedAt alone is not enough: a learner's edit may keep the old one.
+export const contentHash = (s) => createHash("sha256")
+  .update(JSON.stringify([s.link || "", s.demoLink || "", s.code || "", s.photoPages || [], s.photoData || ""])).digest("hex");
+
 export const photoHash = (buf) => createHash("sha256").update(buf).digest("hex");
 
 // items: [{ submissionId, studentUID, hashes, pulled }]. Only flags touching a pulled item are returned.

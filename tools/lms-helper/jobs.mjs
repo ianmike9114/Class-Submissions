@@ -32,12 +32,26 @@ export const REASONS = {
   leak: "The task showed answers, so it was not kept. Try again.",
   drive: "The Drive copy did not match. Try again.",
   noKey: "The private answer key is missing. Make a new version.",
+  tableChanged: "The table changed on another screen. Check it, then publish again.",
+  oldCheck: "This check is more than 24 hours old. Check again.",
+  oldUndo: "The undo request is more than 12 hours old. Try again if you still want it.",
+  noCheck: "The checked work is no longer on the laptop. Check again.",
+  noUndo: "The undo record was not found on the laptop.",
+  undoPart: "Some scores could not be taken back. Try again.",
+  marker: "Scores were saved, but some learners may not see them yet. Try again.",
 };
+export const CHECK_MS = 24 * 3600000;
 const APPROVAL_MS = 12 * 3600000;
+const SENDABLE = ["makeItem", "checkAll"];
+export const reviewRef = (id) => db.collection("agentReviews").doc(id);
 const JOB_ID = /^[A-Za-z0-9]{20}$/;
 const stamp = () => FieldValue.serverTimestamp();
 const mine = (email) => String(email || "").trim().toLowerCase() === OWNER_EMAIL;
-const needs = (reason) => ({ state: "needs", reason: REASONS[reason], claim: FieldValue.delete(), updatedAt: stamp() });
+// A check with no "publishing" mark has published nothing, so it must stay cancellable.
+const needs = (reason, job) => ({
+  state: "needs", reason: REASONS[reason], claim: FieldValue.delete(), updatedAt: stamp(),
+  ...(job?.type === "checkAll" && !job.step && { sendStartedAt: FieldValue.delete() }),
+});
 
 // The same text for the same content, whatever order the database returns keys in.
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted)
@@ -50,9 +64,9 @@ async function take(tx, ref, job, held, runId, now) {
   const section = (await tx.get(db.collection("sections").doc(String(job.sectionId)))).data();
   // A section with no ownerEmail is the owner's, as in the rules.
   try { assertOwned(section && { ownerEmail: OWNER_EMAIL, ...section }, "section"); }
-  catch { tx.update(ref, needs("noSection")); return null; }
+  catch { tx.update(ref, needs("noSection", job)); return null; }
   const attempt = job.state === held ? (job.claim?.attempt || 1) + 1 : 1;
-  if (attempt >= 3) { tx.update(ref, needs("stoppedTwice")); return null; }
+  if (attempt >= 3) { tx.update(ref, needs("stoppedTwice", job)); return null; }
   return { until: now + CLAIM_MS, attempt, runId };
 }
 const expired = (job, state, now) => job.state === state && !(job.claim?.until >= now);
@@ -64,10 +78,16 @@ export function claimJob(ref, { runId, now = Date.now() }) {
     if (!job || !mine(job.ownerEmail) || !TYPES.includes(job.type)) return null;
     const again = expired(job, "working", now);
     if (job.state !== "waiting" && !again) return null;
+    // An undo asked for days ago must not run by surprise.
+    if (!again && job.type === "undoPublish" && !(now - (job.updatedAt?.toMillis?.() ?? now) <= APPROVAL_MS)) {
+      tx.update(ref, needs("oldUndo"));
+      return null;
+    }
     const claim = await take(tx, ref, job, "working", runId, now);
     if (!claim) return null;
     const gone = again ? {} : Object.fromEntries(
-      ["reason", "preview", "previewHash", "approvedHash", "approvedAt"].map((k) => [k, FieldValue.delete()]));
+      ["reason", "preview", "previewHash", "approvedHash", "approvedAt", "approvedReviewRev", "progress"].map((k) => [k, FieldValue.delete()]));
+    if (!again && job.type === "checkAll") tx.delete(reviewRef(ref.id)); // the old table goes with the old check
     tx.update(ref, { ...gone, state: "working", claim, updatedAt: stamp() });
     return { ...job, claim };
   });
@@ -79,16 +99,22 @@ export function claimJob(ref, { runId, now = Date.now() }) {
 export function claimSend(ref, { runId, now = Date.now() }) {
   return db.runTransaction(async (tx) => {
     const job = (await tx.get(ref)).data();
-    if (!job || !mine(job.ownerEmail) || job.type !== "makeItem") return null;
+    if (!job || !mine(job.ownerEmail) || !SENDABLE.includes(job.type)) return null;
     if (job.state !== "approved" && !expired(job, "sending", now)) return null;
     if (!job.previewHash || job.approvedHash !== job.previewHash || hashOf(job.preview) !== job.previewHash) {
-      tx.update(ref, needs("changed"));
+      tx.update(ref, needs("changed", job));
       return null;
     }
     // A laptop that wakes days later must not post by surprise.
     if (job.state === "approved" && !(now - (job.approvedAt?.toMillis?.() || 0) <= APPROVAL_MS)) {
-      tx.update(ref, needs("old"));
+      tx.update(ref, needs("old", job));
       return null;
+    }
+    // Once "publishing" is marked, some scores are out: finish the rest whatever changed.
+    if (job.type === "checkAll" && !job.step) {
+      const review = (await tx.get(reviewRef(ref.id))).data();
+      if (!review || review.rev !== job.approvedReviewRev) { tx.update(ref, needs("tableChanged", job)); return null; }
+      if (!(now - job.preview.checkedAt < CHECK_MS)) { tx.update(ref, needs("oldCheck", job)); return null; }
     }
     const claim = await take(tx, ref, job, "sending", runId, now);
     if (!claim) return null;
@@ -113,17 +139,28 @@ function ifHeld(ref, runId, states, change) {
 const ANY_RUN = ["working", "sending"];
 export const renewClaim = (ref, runId, now = Date.now()) => ifHeld(ref, runId, ANY_RUN, { "claim.until": now + CLAIM_MS, updatedAt: stamp() });
 // A preview that can be sent carries its hash, which the approval must name.
-export const finishReady = (ref, runId, preview, type) => ifHeld(ref, runId, ["working"], {
-  state: "ready", preview, ...(type === "makeItem" && { previewHash: hashOf(preview) }),
-  claim: FieldValue.delete(), updatedAt: stamp(),
-});
+// The review table appears in the same transaction as "ready", or not at all.
+export function finishReady(ref, runId, preview, type, review) {
+  return db.runTransaction(async (tx) => {
+    const job = (await tx.get(ref)).data();
+    if (job?.state !== "working" || job.claim?.runId !== runId) return false;
+    if (review) tx.set(reviewRef(ref.id), { ...review, updatedAt: stamp() });
+    tx.update(ref, {
+      state: "ready", preview, ...(SENDABLE.includes(type) && { previewHash: hashOf(preview) }),
+      claim: FieldValue.delete(), progress: FieldValue.delete(), updatedAt: stamp(),
+    });
+    return true;
+  });
+}
 // A send that stopped before there was a post has put nothing in front of
 // learners, so ian may cancel it or make a new version again.
 export function finishNeeds(ref, runId, reason) {
   return db.runTransaction(async (tx) => {
     const job = (await tx.get(ref)).data();
     if (!ANY_RUN.includes(job?.state) || job.claim?.runId !== runId) return false;
-    const unposted = job.state === "sending" && !(await tx.get(db.collection("assignments").doc(ref.id))).exists;
+    const unposted = job.state === "sending" && (job.type === "checkAll"
+      ? !job.step // no score has gone out before "publishing" is marked
+      : !(await tx.get(db.collection("assignments").doc(ref.id))).exists);
     const reset = unposted ? { sendStartedAt: FieldValue.delete(), step: FieldValue.delete(), result: FieldValue.delete() } : {};
     tx.update(ref, { ...needs(REASONS[reason] ? reason : "error"), ...reset });
     return true;
@@ -133,9 +170,32 @@ const resultFields = (result) => Object.fromEntries(Object.entries(result || {})
 export const saveStep = (ref, runId, step, result) =>
   ifHeld(ref, runId, ["sending"], { step, ...resultFields(result), updatedAt: stamp() });
 // The chat message is sent by hand, so a finished post starts as "not sent".
-export const finishDone = (ref, runId, result) => ifHeld(ref, runId, ["sending"], {
-  state: "done", chatSent: false, ...resultFields(result), claim: FieldValue.delete(), updatedAt: stamp(),
-});
+// A finished check can be undone, and its table of names and scores is deleted.
+export function finishDone(ref, runId, result) {
+  return db.runTransaction(async (tx) => {
+    const job = (await tx.get(ref)).data();
+    if (job?.state !== "sending" || job.claim?.runId !== runId) return false;
+    const check = job.type === "checkAll";
+    if (check) tx.delete(reviewRef(ref.id));
+    tx.update(ref, {
+      state: "done", ...(check ? { undoable: result?.published > 0 } : { chatSent: false }),
+      ...resultFields(result), claim: FieldValue.delete(), updatedAt: stamp(),
+    });
+    return true;
+  });
+}
+export function finishUndo(ref, runId, result, targetRef) {
+  return db.runTransaction(async (tx) => {
+    const job = (await tx.get(ref)).data();
+    if (job?.state !== "working" || job.claim?.runId !== runId) return false;
+    tx.update(ref, { state: "done", ...resultFields(result), claim: FieldValue.delete(), updatedAt: stamp() });
+    tx.update(targetRef, { undoable: false, "result.undoneBy": ref.id, updatedAt: stamp() });
+    return true;
+  });
+}
+// Not `step`: the page reads that as "something went out".
+export const saveProgress = (ref, runId, done, total) =>
+  ifHeld(ref, runId, ["working"], { progress: { done, total }, updatedAt: stamp() });
 
 const jobFolder = (jobsDir, id) => (JOB_ID.test(id) ? join(jobsDir, id) : null);
 const remove = (dir) => rmSync(dir, { recursive: true, force: true });
@@ -163,7 +223,8 @@ export async function runJob(ref, { handlers, senders = {}, jobsDir, runId, now 
   if (!claimed) return "skipped";
   const job = { ...claimed, id: ref.id };
   let crashed = null;
-  const mark = (name) => { try { at(name); } catch (e) { crashed = e; throw e; } };
+  // `crash` tells a handler's own catch to let the test's stand-in for a power cut through.
+  const mark = (name) => { try { at(name); } catch (e) { crashed = e; e.crash = true; throw e; } };
   mark("claimed");
   const handler = (sending ? senders : handlers)[job.type];
   if (!handler) { await finishNeeds(ref, runId, "notSupported"); return "needs"; }
@@ -174,9 +235,15 @@ export async function runJob(ref, { handlers, senders = {}, jobsDir, runId, now 
   const save = async (step, result) => {
     if (!(await saveStep(ref, runId, step, result))) throw new Error("The claim was lost.");
   };
+  let told = 0;
+  const progress = async (done, total) => {
+    if (Date.now() - told < 30000) return;
+    told = Date.now();
+    await saveProgress(ref, runId, done, total);
+  };
   let result;
   try {
-    result = await handler(job, { dir, at: mark, save });
+    result = await handler(job, { dir, at: mark, save, progress });
   } catch (e) {
     if (e === crashed) throw e;
     result = { needs: sending ? "sendError" : "error" };
@@ -184,11 +251,13 @@ export async function runJob(ref, { handlers, senders = {}, jobsDir, runId, now 
     clearInterval(renew);
   }
   mark(sending ? "beforeDone" : "beforeReady");
-  const state = result.needs ? "needs" : sending ? "done" : "ready";
+  const state = result.needs ? "needs" : sending || result.undone ? "done" : "ready";
   if (result.needs) await finishNeeds(ref, runId, result.needs);
   else if (sending) await finishDone(ref, runId, result.result);
-  else await finishReady(ref, runId, result.preview, job.type);
+  else if (result.undone) await finishUndo(ref, runId, result.undone, db.collection("agentJobs").doc(result.target));
+  else await finishReady(ref, runId, result.preview, job.type, result.review);
   mark(sending ? "afterDone" : "afterReady");
+  if (!result.needs) result.cleanup?.(); // only once the job is saved as finished
   remove(dir);
   return state;
 }

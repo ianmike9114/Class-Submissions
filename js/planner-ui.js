@@ -13,8 +13,8 @@ import {
 import { readBow } from "./bow-reader.js?v=3";
 import {
   newJobId, createJob, watchJobs, watchStatus, cancelJob, retryJob, helperOffline, jobText,
-} from "./agent-jobs.js?v=3";
-import { itemDialog } from "./planner-item.js?v=3";
+} from "./agent-jobs.js?v=4";
+import { itemDialog } from "./planner-item.js?v=4";
 
 const FIELDS = ["ownerEmail", "sectionId", "term", "schoolYear", "termStart", "termEnd", "classDays", "noClass", "days"];
 const WEEKDAYS = [["Mon", 1], ["Tue", 2], ["Wed", 3], ["Thu", 4], ["Fri", 5], ["Sat", 6], ["Sun", 0]];
@@ -29,7 +29,7 @@ const showDate = (date) => (date
 const label = (d) => `Week ${d.week} Day ${d.day}`;
 const byWeekDay = (a, b) => a.week - b.week || a.day - b.day;
 
-export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, posts = null, openPost, onPlan }) {
+export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, posts = null, openPost, onPlan, onScoresChanged }) {
   const ref = doc(db, "lessonPlans", sectionId);
   let alive = true;
   let plan = null; // null until loaded
@@ -39,6 +39,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
   let message = "";
   const open = new Map(); // week -> open, as the teacher left it
   let watching = null; // the Add plan screen's listeners
+  let review = null; // the Check all screen
 
   const $ = (sel, root = host) => root.querySelector(sel);
 
@@ -114,6 +115,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     if (!alive || view !== "cards" || !plan) return;
     const head = `<div class="planner-head"><h3>Lesson plan</h3><div class="planner-actions">
         <button type="button" class="planner-btn" id="planner-add">Add plan</button>
+        <button type="button" class="secondary planner-btn" id="planner-check">Check all</button>
         <button type="button" class="secondary planner-btn" id="planner-schedule">Class schedule</button>
         <button type="button" class="secondary planner-btn" id="planner-noclass">No class</button>
         ${plan.days.some((d) => !d.date) && plan.termStart && plan.classDays.length
@@ -184,6 +186,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     host.querySelectorAll(".planner-week").forEach((n) =>
       n.addEventListener("toggle", () => open.set(Number(n.dataset.week), n.open)));
     $("#planner-add").onclick = showAdd;
+    $("#planner-check").onclick = showCheck;
     $("#planner-schedule").onclick = scheduleDialog;
     $("#planner-noclass").onclick = noClassDialog;
     const fill = $("#planner-fill-dates");
@@ -437,8 +440,27 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     watch(tab);
   }
 
+  // ---------- Check all ----------
+  async function showCheck() {
+    view = "check";
+    host.innerHTML = '<p class="muted">Loading Check all…</p>';
+    try {
+      const { mountReview } = await import("./review-ui.js?v=1");
+      if (!alive || view !== "check" || review) return;
+      review = mountReview(host, {
+        ownerEmail, sectionId, onScoresChanged,
+        onBack: () => { showCards(""); $("#planner-check")?.focus(); },
+      });
+    } catch (err) {
+      console.error(err);
+      if (alive) showCards("Check all could not load. Refresh to try again.");
+    }
+  }
+
   function showCards(text) {
     stopWatching();
+    review?.destroy();
+    review = null;
     view = "cards";
     message = text;
     render();
@@ -629,6 +651,7 @@ export function mountPlanner(host, { ownerEmail, sectionId, term, schoolYear, po
     destroy() {
       alive = false;
       stopWatching();
+      review?.destroy();
       closeDialog();
       host.innerHTML = "";
     },

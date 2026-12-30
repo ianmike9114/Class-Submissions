@@ -144,6 +144,13 @@ export function feedbackProblem(feedback, { studentName = "", partial = false, p
 
 const isRubric = (entry) => entry.basis === "rubric";
 
+// A row the teacher changed himself on the review table: only the hard limits apply.
+export function ownerEntryProblem({ score, feedback }, { cap }) {
+  if (!Number.isFinite(score) || score < 0 || score > cap) return { error: `score ${score} outside 0 to ${cap}` };
+  if (typeof feedback !== "string" || feedback.length > 500) return { error: "feedback must be text of at most 500 characters" };
+  return { score };
+}
+
 // Decide one publish/return entry: { skip }, { error } or { score, computed }.
 export function checkEntry(entry, { cap, totalPoints, studentName, flagged = false, minConfidence = 0.7, key = null }) {
   const publish = entry.action !== "return";

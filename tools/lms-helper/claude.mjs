@@ -7,8 +7,9 @@ import { dirname, join } from "node:path";
 const KEEP_ENV = ["PATH", "PATHEXT", "SystemRoot", "ComSpec", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "HOME", "APPDATA", "LOCALAPPDATA", "CLAUDE_CONFIG_DIR"];
 const MAX_OUTPUT = 2 * 1024 * 1024;
 
-export const claudeArgs = (schema) => [
-  "-p", "--restricted", "--tools", "", "--strict-mcp-config", "--disallowedTools", "mcp__*", "--no-chrome",
+// Only "Check all" may read, and only the files in its own run folder.
+export const claudeArgs = (schema, tools = "") => [
+  "-p", "--restricted", "--tools", tools, "--strict-mcp-config", "--disallowedTools", "mcp__*", "--no-chrome",
   "--permission-mode", "dontAsk", "--no-session-persistence", "--model", "sonnet",
   "--output-format", "json", "--json-schema", JSON.stringify(schema),
 ];
@@ -38,12 +39,12 @@ function parse(stdout) {
 }
 
 // {ok: true, data} or {ok: false, kind: "limit" | "timeout" | "bad" | "failed"}.
-export function runClaude({ prompt, schema, cwd, timeoutMs = 300000, spawnImpl = spawn, program = findClaude(), env = process.env }) {
+export function runClaude({ prompt, schema, cwd, tools = "", timeoutMs = 300000, spawnImpl = spawn, program = findClaude(), env = process.env }) {
   return new Promise((resolve) => {
     if (!program) return resolve({ ok: false, kind: "failed" });
     let child;
     try {
-      child = spawnImpl(program, claudeArgs(schema), { cwd, env: claudeEnv(env), shell: false, windowsHide: true });
+      child = spawnImpl(program, claudeArgs(schema, tools), { cwd, env: claudeEnv(env), shell: false, windowsHide: true });
     } catch {
       return resolve({ ok: false, kind: "failed" });
     }

@@ -37,4 +37,9 @@ describe("item job wording and checks", () => {
     expect([say("approved"), say("sending")]).toEqual(["Send is in line.", "Sending."]);
     expect(jobText({ type: "makeItem", state: "approved" }, true, "today")).toBe("Laptop offline. Last seen today.");
   });
+  it("does not call a check or an undo a day split", () => {
+    expect(jobText({ type: "checkAll", state: "working" }, false)).toBe("Working. The laptop is checking the work.");
+    expect(jobText({ type: "checkAll", state: "sending" }, false)).toBe("Publishing.");
+    expect(jobText({ type: "undoPublish", state: "working" }, false)).toBe("Working. The laptop is taking the scores back.");
+  });
 });

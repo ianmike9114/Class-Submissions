@@ -192,6 +192,29 @@ describe("subs-pull", () => {
     expect(readFileSync(join(out, "s1", "work.txt"), "utf8")).toBe("hello work");
     expect(JSON.parse(readFileSync(join(out, "s2", "meta.json"), "utf8")).fetchError).toMatch(/HTML/);
   });
+  it("fingerprints the work: same work same hash, any change a new one", async () => {
+    const png = "data:image/png;base64," + Buffer.from("p1").toString("base64");
+    await sub("s1", { code: "a", demoLink: "d", photoPages: [png] });
+    const hash = async () => {
+      const out = tmp();
+      await pull.pullSubs({ assignment: "as1", out, fetchImpl: async () => new Response("", { status: 404 }) });
+      const h = JSON.parse(readFileSync(join(out, "s1", "meta.json"), "utf8")).contentHash;
+      expect(JSON.parse(readFileSync(join(out, "flags.json"), "utf8")).versions.s1.contentHash).toBe(h);
+      return h;
+    };
+    const first = await hash();
+    expect(await hash()).toBe(first);
+    const seen = new Set([first]);
+    for (const patch of [{ code: "b" }, { demoLink: "e" }, { photoPages: ["data:image/png;base64," + Buffer.from("p2").toString("base64")] }]) {
+      await db.collection("submissions").doc("s1").update(patch);
+      seen.add(await hash());
+    }
+    expect(seen.size).toBe(4);
+  });
+  it("refuses an id that would leave the folder", async () => {
+    await sub("bad id");
+    await expect(pull.pullSubs({ assignment: "as1", out: tmp() })).rejects.toThrow(/folder name/);
+  });
   it("refuses an assignment owned by someone else", async () => {
     await db.collection("assignments").doc("asX").set({ sectionId: "secX", title: "x", totalPoints: 10, ownerEmail: OTHER });
     await expect(pull.pullSubs({ assignment: "asX", out: tmp() })).rejects.toThrow(/not owned/);
@@ -630,7 +653,7 @@ describe("answer key: post and pull", () => {
     const info = readFileSync(join(out, "assignment.json"), "utf8");
     expect(JSON.parse(info).answerKey).toEqual(r.answerKey);
     expect(info).not.toContain("private sentence");
-    expect(JSON.parse(readFileSync(join(out, "flags.json"), "utf8")).versions).toEqual({ s1: { submittedAt: 1, returnCount: 1 } });
+    expect(JSON.parse(readFileSync(join(out, "flags.json"), "utf8")).versions).toEqual({ s1: { submittedAt: 1, returnCount: 1, contentHash: expect.any(String) } });
   });
 });
 
@@ -855,5 +878,125 @@ describe("precheck-rules: read-only report of data the access rules would treat 
       assignmentsInAnotherOwnersSection: 1, joinCodesOfAnotherOwner: 1,
     });
     expect(JSON.stringify(r)).not.toContain("Stu ");
+  });
+});
+
+describe("publish with a journal (the laptop helper)", () => {
+  const row = (id, over = {}) => ({ submissionId: id, score: 40, done: 16, total: 20, parts: [{ part: "Part I", done: 16, total: 20 }], overrideReason: "teacher lean", recount: { done: 16, total: 20 }, feedback: "Good work. Item 17 is blank.", confidence: 0.9, ...over });
+  const ids = ["j1", "j2", "j3", "j4", "j5"];
+  const doc = async (id) => (await db.collection("submissions").doc(id).get()).data();
+  async function pulled(list = ids, grades = list.map((id) => row(id)), { flags = [] } = {}) {
+    for (const id of list) await sub(id, { code: `work ${id}`, studentUID: `uid-${id}` });
+    const dir = tmp();
+    await pull.pullSubs({ assignment: "as1", out: dir });
+    if (flags.length) {
+      const f = JSON.parse(readFileSync(join(dir, "flags.json"), "utf8"));
+      writeFileSync(join(dir, "flags.json"), JSON.stringify({ ...f, flags }));
+    }
+    writeFileSync(join(dir, "grades.json"), JSON.stringify(grades));
+    return { dir, gradesFile: join(dir, "grades.json"), journal: join(tmp(), "undo", "x.jsonl") };
+  }
+  const run = (p, opts = {}) => publish.publishGrades({ assignment: "as1", gradesFile: p.gradesFile, journal: p.journal, ...opts });
+  const dryThenReal = async (p, opts = {}) => { await run(p, { ...opts, dryRun: true }); return run(p, opts); };
+  const jl = (p) => readFileSync(p.journal, "utf8");
+
+  it("a crash after the record and before the score: nothing published, a retry works and undoes", async () => {
+    const p = await pulled(["j1"]);
+    await run(p, { dryRun: true });
+    const r = await run(p, { at: (name) => { if (name === "recorded") throw new Error("power cut"); } });
+    expect(r.published).toHaveLength(0);
+    expect((await doc("j1")).status).toBe("pending");
+    expect(jl(p).trim().split("\n")).toHaveLength(1);
+    expect((await run(p)).published).toHaveLength(1);
+    expect(jl(p).trim().split("\n")).toHaveLength(2);
+    expect((await undo.undoRun({ audit: p.journal })).restored).toHaveLength(1);
+    expect((await doc("j1")).status).toBe("pending");
+  });
+
+  it("a crash after row 2 of 5: the retry publishes the rest and one undo restores all 5", async () => {
+    const p = await pulled();
+    await run(p, { dryRun: true });
+    let n = 0;
+    await expect(run(p, { at: (name) => { if (name === "row" && ++n === 2) throw new Error("power cut"); } })).rejects.toThrow("power cut");
+    const r = await run(p);
+    expect([r.published.length, r.already.length, r.errors.length]).toEqual([3, 2, 0]);
+    const u = await undo.undoRun({ audit: p.journal });
+    expect([u.restored.length, u.skipped.length, u.errors.length]).toEqual([5, 0, 0]);
+    for (const id of ids) {
+      const s = await doc(id);
+      expect(s.status).toBe("pending");
+      expect(s).not.toHaveProperty("publishedAt");
+      expect(s).not.toHaveProperty("finalGrade");
+    }
+    const again = await undo.undoRun({ audit: p.journal });
+    expect([again.restored.length, again.already.length]).toEqual([0, 5]);
+  });
+
+  it("a half-written last line does not break the retry or the undo", async () => {
+    const p = await pulled(["j1"]);
+    await run(p, { dryRun: true });
+    mkdirSync(join(p.journal, ".."), { recursive: true });
+    writeFileSync(p.journal, '{"submissionId":"j1","prev');
+    expect((await run(p)).published).toHaveLength(1);
+    expect((await undo.undoRun({ audit: p.journal })).restored).toHaveLength(1);
+  });
+
+  it("undo does not depend on the key order of finalGrade", async () => {
+    const p = await pulled(["j1"]);
+    await dryThenReal(p);
+    const [line] = jl(p).trim().split("\n").map((l) => JSON.parse(l));
+    const { score, feedback } = line.new.finalGrade;
+    line.new.finalGrade = { feedback, score };
+    writeFileSync(p.journal, `${JSON.stringify(line)}\n`);
+    expect((await undo.undoRun({ audit: p.journal })).restored).toHaveLength(1);
+  });
+
+  it("refuses work changed although submittedAt and returnCount are the same, also an edited row", async () => {
+    const p = await pulled(["j1", "j2"]);
+    await run(p, { dryRun: true });
+    await db.collection("submissions").doc("j1").update({ code: "new work" });
+    await db.collection("submissions").doc("j2").update({ demoLink: "new" });
+    const ownerEdits = new Map([["j2", { was: { action: "publish", score: 40, feedback: "x" } }]]);
+    const dry = await run(p, { dryRun: true, ownerEdits });
+    expect(dry.errors.map((e) => e.reason)).toEqual([expect.stringMatching(/changed/), expect.stringMatching(/changed/)]);
+    expect((await run(p, { ownerEdits })).published).toHaveLength(0);
+    expect((await doc("j2")).status).toBe("pending");
+  });
+
+  it("keeps the first check time through repeated dry runs", async () => {
+    const p = await pulled(["j1"]);
+    const day = 24 * 3600 * 1000;
+    await run(p, { dryRun: true, checkedAt: Date.now() - day });
+    await expect(run(p, { checkedAt: Date.now() - day })).rejects.toThrow(/24 hours/);
+    await run(p, { dryRun: true, checkedAt: Date.now() - day + 60000 });
+    expect((await run(p)).published).toHaveLength(1);
+  });
+
+  it("accepts the teacher's own changes, within the hard limits", async () => {
+    const flags = [{ type: "student-submitted-twice", submissionIds: ["j3"] }];
+    const grades = [
+      row("j1", { score: 12, overrideReason: undefined }),
+      row("j2", { score: 30, done: undefined, total: undefined, parts: undefined, confidence: 0.1, skipReason: undefined, action: "publish" }),
+      row("j3"), row("j4", { score: 0, feedback: "" }), row("j5", { score: 51 }),
+    ];
+    const p = await pulled(ids, grades, { flags });
+    const plain = await run(p, { dryRun: true });
+    expect(plain.published).toHaveLength(0);
+    const ownerEdits = new Map(ids.map((id) => [id, { was: { action: "skip", score: null, feedback: "" } }]));
+    const r = await dryThenReal(p, { ownerEdits });
+    expect(r.published.map((x) => x.submissionId)).toEqual(["j1", "j2", "j3", "j4"]);
+    expect(r.errors.map((x) => x.submissionId)).toEqual(["j5"]);
+    expect(r.ownerEdits).toEqual(["j1", "j2", "j3", "j4"]);
+    expect(jl(p)).toContain('"ownerEdit"');
+    expect((await doc("j4")).finalGrade).toEqual({ score: 0, feedback: "" });
+  });
+
+  it("an edited row must still have been pulled, and NaN is refused", async () => {
+    const p = await pulled(["j1"], [row("j1", { score: NaN }), row("ghost")]);
+    await sub("ghost");
+    const ownerEdits = new Map([["j1", { was: {} }], ["ghost", { was: {} }]]);
+    const r = await dryThenReal(p, { ownerEdits });
+    expect(r.published).toHaveLength(0);
+    expect(r.errors).toHaveLength(2);
   });
 });
