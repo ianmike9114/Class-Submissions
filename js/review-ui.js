@@ -18,7 +18,7 @@ const badScore = (r) => r.action === "publish" && !(typeof r.score === "number" 
 export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChanged }) {
   const w = {
     id: newJobId(), jobs: null, undoable: [], followed: null, followId: "", stopFollow: null,
-    review: null, stopReview: null, reviewId: "", rows: [], rev: 0, sent: null, loads: 0, queue: Promise.resolve(),
+    review: null, stopReview: null, reviewId: "", rows: [], rev: 0, mine: new Map(), loads: 0, queue: Promise.resolve(),
     dirty: false, failed: false, saves: 0, seen: 0, drawn: "", message: "", unfinished: new Set(),
   };
   let alive = true;
@@ -79,22 +79,27 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
     const id = job?.type === "checkAll" && ["ready", "needs", "approved"].includes(job.state) ? job.id : "";
     if (w.reviewId === id) return;
     w.stopReview?.();
-    Object.assign(w, { reviewId: id, review: null, stopReview: null, rows: [], rev: 0, sent: null, dirty: false, failed: false });
+    Object.assign(w, { reviewId: id, review: null, stopReview: null, rows: [], rev: 0, mine: new Map(), dirty: false, failed: false });
     if (!id) return;
     w.stopReview = watchReview(id, (review) => {
-      if (review && review.rev === w.sent?.rev && signature(review.rows) === w.sent.rows) { w.review = review; return; }
-      w.loads++;
-      w.sent = null;
+      // Our own save coming back, maybe after a newer one was typed: the screen is already ahead of it.
+      if (review && w.mine.get(review.rev) === signature(review.rows)) { w.review = review; return; }
       if (w.rev && review && review.rev !== w.rev) {
         say(`The table changed on another screen. Check it again.${w.dirty ? " What you typed last was not saved." : ""}`);
       }
-      w.review = review || false;
-      w.rows = (review?.rows || []).map((r) => ({ ...r }));
-      w.rev = review?.rev || 0;
-      w.dirty = w.failed = false;
-      w.drawn = "";
-      draw();
+      load(review);
     }, broken);
+  }
+
+  function load(review) {
+    w.loads++;
+    w.mine.clear();
+    w.review = review || false;
+    w.rows = (review?.rows || []).map((r) => ({ ...r }));
+    w.rev = review?.rev || 0;
+    w.dirty = w.failed = false;
+    w.drawn = "";
+    draw();
   }
 
   // One action button: a second tap does nothing, and a refusal is said in words.
@@ -250,19 +255,21 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
         w.dirty = false;
         const rows = w.rows.map((r) => ({ ...r }));
         const next = w.rev + 1;
-        w.sent = { rev: next, rows: signature(rows) };
+        w.mine.set(next, signature(rows));
         try {
           await saveReview(id, next - 1, rows);
-          w.rev = next;
+          w.rev = Math.max(w.rev, next); // never behind a table already loaded
           w.failed = false;
           say("Saved.");
         } catch (err) {
           console.error(err);
-          w.sent = null;
+          w.mine.delete(next);
           // A newer table replaces these rows, so there is nothing of ours left to block Publish.
           w.failed = err?.message !== "review-changed";
           say(err?.message === "review-changed" ? "The table changed on another screen. Check it again. What you typed last was not saved."
             : "Couldn't save your change. Check your connection, then change it again.");
+          // The other screen saved the same rows first: take its number.
+          if (w.review && w.review.rev > w.rev) load(w.review);
         }
         label();
       }).finally(() => { w.saves--; });

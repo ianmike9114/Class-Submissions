@@ -851,8 +851,7 @@ Counting accuracy on real handwriting; whether the locked-down run can read PDFs
 - If publishing stops halfway, Undo appears only after "Try again" ends the job (or after the 48-hour sweep).
 
 ## Now
-- Run 4 (Check all) is built, on a draft pull request. Before merging: bump `teacher.js?v=` in `teacher.html`,
-  add the page tests in ticket 4-6, confirm the run 2a rules are deployed (run 4 changes no rule), then restart
+- Run 4 (Check all) is built, on a draft pull request. Before merging: confirm the run 2a rules are deployed (run 4 changes no rule), then restart
   the laptop helper. See `docs/test-report.md`.
 - Last updated: 2026-12-30
 - Part 1 is merged and live. Run 2a is built and checked on `claude/lesson-planner-part-2-901516`

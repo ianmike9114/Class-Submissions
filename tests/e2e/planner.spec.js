@@ -124,7 +124,7 @@ test("nobody but the owner loads the planner or can read a plan", async ({ brows
   const watch = async (email) => {
     const s = await open(browser, email);
     const asked = [];
-    s.p.on("request", (r) => { if (/planner-ui\.js|planner-item\.js|agent-jobs\.js/.test(r.url())) asked.push(r.url()); });
+    s.p.on("request", (r) => { if (/planner-ui\.js|planner-item\.js|review-ui\.js|agent-jobs\.js/.test(r.url())) asked.push(r.url()); });
     return { ...s, asked };
   };
   const check = async (s) => {
@@ -617,4 +617,112 @@ test("Create on a phone shows its error, keeps keyboard focus, and offers the ne
   await expect(p.locator("#planner-item-message")).toHaveValue("Newest message");
   expect(errors, errors.join(" | ")).toEqual([]);
   await ctx.close();
+});
+
+const checkId = (key) => key.padStart(20, "K");
+const checkRow = (id, over = {}) => ({ id, activityId: "act1", name: `Sample Learner ${id}`, done: 8, total: 10, score: 40, max: 50, feedback: "Complete. All parts answered.", action: "publish", reason: "", note: "", locked: false, ...over });
+const seedCheck = async (key, checkedAt = Date.now()) => {
+  await seedDocs({
+    ...klass(key, `E2E ${key}`),
+    [`agentJobs/${checkId(key)}`]: {
+      ownerEmail: OWNER, uid: "u", type: "checkAll", sectionId: `${key}-sec`, state: "ready", params: {},
+      preview: { checkedAt }, previewHash: "hash1", createdAt: new Date(), updatedAt: new Date(),
+    },
+    [`agentReviews/${checkId(key)}`]: {
+      ownerEmail: OWNER, sectionId: `${key}-sec`, checkedAt, rev: 1, updatedAt: new Date(),
+      activities: [{ id: "act1", title: "Sample activity", totalPoints: 50 }],
+      rows: [checkRow("r1", { name: "<img src=x onerror=window.pwned=1>" }), checkRow("r2", { action: "skip", score: null, reason: "Photo could not be read" })],
+    },
+  });
+  return checkId(key);
+};
+const openCheck = async (browser, key, options) => {
+  const s = await open(browser, OWNER, options);
+  await openClass(s.p, `E2E ${key}`);
+  await s.p.locator("#planner-check").click();
+  return s;
+};
+const checkRowOf = (p, n) => p.locator("#planner-card [data-row]").nth(n);
+
+test("Check all asks the laptop once", async ({ browser }) => {
+  await seedDocs(klass("start", "E2E start"));
+  await awake();
+  const s = await openCheck(browser, "start");
+  await s.p.locator("#review-start").dblclick();
+  await expect(s.p.locator("#review-state")).toHaveText("In line.");
+  expect((await jobsOf("start-sec")).map((j) => [j.type, j.state])).toEqual([["checkAll", "waiting"]]);
+  await s.p.locator("#review-cancel").click();
+  await expect(s.p.locator("#review-start")).toBeVisible();
+  expect((await jobsOf("start-sec"))[0].state).toBe("cancelled");
+  expect(s.errors, s.errors.join(" | ")).toEqual([]);
+  await s.ctx.close();
+});
+
+test("the table is edited and published; an old screen cannot publish", async ({ browser }) => {
+  const id = await seedCheck("table");
+  await awake();
+  const a = await openCheck(browser, "table", { viewport: { width: 375, height: 800 } });
+  const b = await openCheck(browser, "table");
+  await expect(checkRowOf(b.p, 0)).toBeVisible();
+  await expect(checkRowOf(a.p, 0)).toContainText("<img src=x");
+  expect(await a.p.evaluate(() => window.pwned)).toBeUndefined();
+  expect(await a.p.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+
+  // A score over the maximum says which row, beside the button.
+  await checkRowOf(a.p, 0).locator('[data-field="score"]').fill("55");
+  await checkRowOf(a.p, 0).locator('[data-field="score"]').press("Tab");
+  await expect(a.p.locator("#review-fix")).toContainText("1 score to fix");
+  await expect(a.p.locator("#review-publish")).toBeDisabled();
+  await checkRowOf(a.p, 0).locator('[data-field="score"]').fill("40");
+  await checkRowOf(a.p, 0).locator('[data-field="score"]').press("Tab");
+
+  // A skipped row without a score cannot go out until one is typed.
+  await checkRowOf(a.p, 1).locator('[data-field="action"]').selectOption("publish");
+  await expect(a.p.locator("#review-publish")).toBeDisabled();
+  await checkRowOf(a.p, 1).locator('[data-field="score"]').fill("0");
+  await checkRowOf(a.p, 1).locator('[data-field="score"]').press("Tab");
+  await expect(a.p.locator("#review-publish")).toHaveText("Publish 2 scores");
+  await expect.poll(async () => (await readDoc(`agentReviews/${id}`)).rows[1].score).toBe(0);
+  await expect(b.p.locator("#review-message")).toContainText("changed on another screen");
+  await expect(checkRowOf(b.p, 1).locator('[data-field="score"]')).toHaveValue("0");
+
+  // Typing is not wiped when the laptop says it is awake.
+  await checkRowOf(a.p, 0).locator('[data-field="feedback"]').fill("Still typing");
+  await awake();
+  await a.p.waitForTimeout(1000);
+  await expect(checkRowOf(a.p, 0).locator('[data-field="feedback"]')).toHaveValue("Still typing");
+
+  await a.p.locator("#review-publish").click();
+  await expect.poll(async () => (await readDoc(`agentJobs/${id}`)).state).toBe("approved");
+  const job = await readDoc(`agentJobs/${id}`);
+  const saved = await readDoc(`agentReviews/${id}`);
+  expect([job.approvedHash, job.approvedReviewRev]).toEqual(["hash1", saved.rev]);
+  expect(saved.rows[0].feedback).toBe("Still typing");
+  await expect(b.p.locator("#review-publish")).toHaveCount(0);
+
+  // The laptop finishes; the result and Undo appear, and Undo makes one job.
+  await seedDocs({ [`agentJobs/${id}`]: { state: "done", undoable: true, result: { published: 2, changed: 0, skipped: 0 }, updatedAt: new Date() } });
+  await expect(a.p.locator("#review-state")).toHaveText("Published 2. Skipped 0. Changed after the check, left pending: 0.");
+  await a.p.locator("[data-undo]").dblclick();
+  await expect.poll(async () => (await jobsOf("table-sec")).filter((j) => j.type === "undoPublish").map((j) => j.params.jobId)).toEqual([id]);
+  expect([...a.errors, ...b.errors]).toEqual([]);
+  await a.ctx.close();
+  await b.ctx.close();
+});
+
+test("an old check cannot be published, and Cancel removes the table", async ({ browser }) => {
+  const id = await seedCheck("old", Date.now() - 25 * 3600e3);
+  await awake();
+  const s = await openCheck(browser, "old");
+  await expect(s.p.locator("#review-again")).toBeVisible();
+  await expect(s.p.locator("#review-publish")).toHaveCount(0);
+  await expect(checkRowOf(s.p, 0).locator('[data-field="score"]')).toBeDisabled();
+  await s.p.locator("#review-cancel").click();
+  await expect(s.p.locator("#review-start")).toBeVisible();
+  expect((await readDoc(`agentJobs/${id}`)).state).toBe("cancelled");
+  expect(await readDoc(`agentReviews/${id}`)).toBeUndefined();
+  await s.p.locator("#review-back").click();
+  await expect(s.p.locator("#planner-check")).toBeFocused();
+  expect(s.errors, s.errors.join(" | ")).toEqual([]);
+  await s.ctx.close();
 });
