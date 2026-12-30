@@ -155,3 +155,7 @@ lock. Setup: `tools/lms-helper/README.md`; job rules: `lesson-planner.md`.
 ## Planner posts
 The planner's Create and Send post through `post-material.mjs` with a fixed id (the job id). Its leak check
 also reads the preview's rubric, chat message and file links.
+
+**Check all from the page (run 4).** The laptop helper reuses `pending.mjs`, `subs-pull.mjs`, `grade-publish.mjs`
+and `grade-undo.mjs`. Publishing now writes each undo line *before* the score. See
+`lesson-planner.md`, "Check all".

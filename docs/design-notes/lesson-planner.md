@@ -77,3 +77,25 @@ revert the merge; no other data depends on the plan and the rules can stay.
   one card at a time. "New version" makes a fresh item, not an edit of the last one. The app's "What I Know"
   text mentions an Answer Key that learners do not get. A long answer quoted in a lesson paragraph is not
   detected in the learner file.
+
+## Check all (run 4)
+
+Button "Check all" beside "Add plan" (`js/review-ui.js`, loaded only on that press). No `firestore.rules` change:
+the rules from run 2a already cover `checkAll`, `undoPublish` and `agentReviews`.
+
+- **One learner per Claude run**, in an emptied folder holding only that learner's photos, work file or code. No
+  name and no answer goes into the prompt. Claude returns counts; the script computes the score
+  (`ruleScore`). The part list comes from the saved answer key, else from the post's instructions file, never
+  from a learner's photo.
+- **Skipped, never scored 0:** unreadable, cut off, blank, wrong activity, confidence under 0.7, copy-flagged, two
+  counts that disagree, performance and video work, a missing answer key.
+- **Publish** takes only score, feedback and action from the table, matched by submission id. It is refused when
+  the table changed after the approval. Work whose link, code or photos changed since the check is left pending
+  (`contentHash`), even if the teacher edited that row. No new score goes out 24 hours after the check.
+- **Undo** reads one record file per check (`LMS_HELPER_DIR/undo/<jobId>.jsonl`). Each line is written before its
+  score, so a crash and a retry leave nothing that cannot be undone. A score changed later is left alone. The
+  page shows the button for 7 days; `grade-undo.mjs --audit <file>` works after that. The helper never deletes it.
+- **Clean-up:** review tables and check folders older than 48 hours are removed at helper start and hourly.
+- **Limits:** 300 learners a check; a Google Doc edited after the check without resubmitting is not noticed
+  (only the link is stored); PDF reading by the locked-down run is not tested.
+- **Switch it off:** remove the button (`#planner-check`). Nothing else depends on it.

@@ -47,7 +47,11 @@ export const reviewRef = (id) => db.collection("agentReviews").doc(id);
 const JOB_ID = /^[A-Za-z0-9]{20}$/;
 const stamp = () => FieldValue.serverTimestamp();
 const mine = (email) => String(email || "").trim().toLowerCase() === OWNER_EMAIL;
-const needs = (reason) => ({ state: "needs", reason: REASONS[reason], claim: FieldValue.delete(), updatedAt: stamp() });
+// A check with no "publishing" mark has published nothing, so it must stay cancellable.
+const needs = (reason, job) => ({
+  state: "needs", reason: REASONS[reason], claim: FieldValue.delete(), updatedAt: stamp(),
+  ...(job?.type === "checkAll" && !job.step && { sendStartedAt: FieldValue.delete() }),
+});
 
 // The same text for the same content, whatever order the database returns keys in.
 const sorted = (v) => (Array.isArray(v) ? v.map(sorted)
@@ -60,9 +64,9 @@ async function take(tx, ref, job, held, runId, now) {
   const section = (await tx.get(db.collection("sections").doc(String(job.sectionId)))).data();
   // A section with no ownerEmail is the owner's, as in the rules.
   try { assertOwned(section && { ownerEmail: OWNER_EMAIL, ...section }, "section"); }
-  catch { tx.update(ref, needs("noSection")); return null; }
+  catch { tx.update(ref, needs("noSection", job)); return null; }
   const attempt = job.state === held ? (job.claim?.attempt || 1) + 1 : 1;
-  if (attempt >= 3) { tx.update(ref, needs("stoppedTwice")); return null; }
+  if (attempt >= 3) { tx.update(ref, needs("stoppedTwice", job)); return null; }
   return { until: now + CLAIM_MS, attempt, runId };
 }
 const expired = (job, state, now) => job.state === state && !(job.claim?.until >= now);
@@ -98,19 +102,19 @@ export function claimSend(ref, { runId, now = Date.now() }) {
     if (!job || !mine(job.ownerEmail) || !SENDABLE.includes(job.type)) return null;
     if (job.state !== "approved" && !expired(job, "sending", now)) return null;
     if (!job.previewHash || job.approvedHash !== job.previewHash || hashOf(job.preview) !== job.previewHash) {
-      tx.update(ref, needs("changed"));
+      tx.update(ref, needs("changed", job));
       return null;
     }
     // A laptop that wakes days later must not post by surprise.
     if (job.state === "approved" && !(now - (job.approvedAt?.toMillis?.() || 0) <= APPROVAL_MS)) {
-      tx.update(ref, needs("old"));
+      tx.update(ref, needs("old", job));
       return null;
     }
     // Once "publishing" is marked, some scores are out: finish the rest whatever changed.
     if (job.type === "checkAll" && !job.step) {
       const review = (await tx.get(reviewRef(ref.id))).data();
-      if (!review || review.rev !== job.approvedReviewRev) { tx.update(ref, needs("tableChanged")); return null; }
-      if (!(now - job.preview.checkedAt < CHECK_MS)) { tx.update(ref, needs("oldCheck")); return null; }
+      if (!review || review.rev !== job.approvedReviewRev) { tx.update(ref, needs("tableChanged", job)); return null; }
+      if (!(now - job.preview.checkedAt < CHECK_MS)) { tx.update(ref, needs("oldCheck", job)); return null; }
     }
     const claim = await take(tx, ref, job, "sending", runId, now);
     if (!claim) return null;

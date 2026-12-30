@@ -3,6 +3,7 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { db, FieldValue, OWNER_EMAIL } from "../lms-agent/admin.mjs";
+import { touchStudentSubs } from "../lms-agent/touch.mjs";
 import { publishedFrom } from "./check-job.mjs";
 import { REASONS, reviewRef } from "./jobs.mjs";
 
@@ -19,10 +20,11 @@ export async function sweep({ jobsDir, checksDir, undoDir, now = Date.now() }) {
     if (!job || ["cancelled", "done"].includes(job.state)) { await doc.ref.delete(); continue; }
     if (now - doc.data().checkedAt <= OLD_MS) continue;
     const sent = job.step ? await publishedFrom(join(undoDir, `${id}.jsonl`)) : [];
+    for (const { line } of sent) await touchStudentSubs(line.studentUID, line.sectionId); // a failure leaves it for the next sweep
     await db.runTransaction(async (tx) => {
       const j = (await tx.get(jobRef(id))).data();
-      if (!j.sendStartedAt && ["ready", "needs", "approved"].includes(j.state)) {
-        const gone = Object.fromEntries(["preview", "previewHash", "approvedHash", "approvedAt", "approvedReviewRev"].map((k) => [k, FieldValue.delete()]));
+      if (!j.step && ["ready", "needs", "approved"].includes(j.state)) { // nothing was published
+        const gone = Object.fromEntries(["preview", "previewHash", "approvedHash", "approvedAt", "approvedReviewRev", "sendStartedAt"].map((k) => [k, FieldValue.delete()]));
         tx.delete(reviewRef(id));
         tx.update(jobRef(id), { ...gone, state: "needs", reason: REASONS.oldCheck, updatedAt: stamp() });
       } else if (j.step && ["needs", "approved"].includes(j.state)) {

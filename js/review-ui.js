@@ -11,12 +11,14 @@ import {
 const CHECK_MS = 24 * 3600000;
 const when = (ms) => new Date(ms).toLocaleString("en-PH", { dateStyle: "medium", timeStyle: "short" });
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+// What the teacher can change, to tell our own save from another screen's.
+const signature = (rows) => JSON.stringify((rows || []).map((r) => [r.id, r.score, r.feedback, r.action]));
 const badScore = (r) => r.action === "publish" && !(typeof r.score === "number" && r.score >= 0 && r.score <= r.max);
 
 export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChanged }) {
   const w = {
     id: newJobId(), jobs: null, undoable: [], followed: null, followId: "", stopFollow: null,
-    review: null, stopReview: null, reviewId: "", rows: [], rev: 0, saving: 0, queue: Promise.resolve(),
+    review: null, stopReview: null, reviewId: "", rows: [], rev: 0, sent: null, loads: 0, queue: Promise.resolve(),
     dirty: false, failed: false, seen: 0, drawn: "", message: "", unfinished: new Set(),
   };
   let alive = true;
@@ -71,10 +73,12 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
     const id = job?.type === "checkAll" && ["ready", "needs", "approved"].includes(job.state) ? job.id : "";
     if (w.reviewId === id) return;
     w.stopReview?.();
-    Object.assign(w, { reviewId: id, review: null, stopReview: null, rows: [], rev: 0, saving: 0, dirty: false, failed: false });
+    Object.assign(w, { reviewId: id, review: null, stopReview: null, rows: [], rev: 0, sent: null, dirty: false, failed: false });
     if (!id) return;
     w.stopReview = watchReview(id, (review) => {
-      if (review && w.rev && review.rev === w.saving) { w.review = review; return; } // our own save
+      if (review && review.rev === w.sent?.rev && signature(review.rows) === w.sent.rows) { w.review = review; return; }
+      w.loads++;
+      w.sent = null;
       if (w.rev && review && review.rev !== w.rev) {
         say(`The table changed on another screen. Check it again.${w.dirty ? " What you typed last was not saved." : ""}`);
       }
@@ -119,7 +123,7 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
     const old = !!job?.preview && !(Date.now() - job.preview.checkedAt < CHECK_MS);
     // Redrawn only when what it says changes, so typing is never wiped.
     const key = JSON.stringify([job?.id, job?.state, text, old, job?.progress, job?.result, job?.undoable,
-      w.review === null ? "loading" : w.rev, !job && w.undoable.map((j) => j.id)]);
+      w.review === null, !job && w.undoable.map((j) => j.id)]);
     if (key === w.drawn) return;
     w.drawn = key;
     if (!job) return drawStart();
@@ -153,9 +157,12 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
   function drawDone(job) {
     const r = job.result || {};
     const undo = job.type === "undoPublish";
+    // A check closed by the clean-up has only the published count: show what is known.
     const text = undo
-      ? `Undo finished.${r.changed ? ` ${plural(r.changed, "score")} left, because changed after publishing.` : ""}`
-      : `Published ${r.published || 0}. Skipped ${r.skipped || 0}. Changed after the check, left pending: ${r.changed || 0}.${r.notPublished ? ` Not published: ${r.notPublished}.` : ""}`;
+      ? `Undo finished.${r.changed ? ` Left as is: ${plural(r.changed, "score")} changed after publishing.` : ""}`
+      : [`Published ${r.published || 0}.`, r.skipped !== undefined && `Skipped ${r.skipped}.`,
+        r.changed !== undefined && `Changed after the check, left pending: ${r.changed}.`,
+        r.notPublished && `Not published: ${r.notPublished}.`].filter(Boolean).join(" ");
     body.innerHTML = `<p id="review-state">${esc(text)}</p><div class="planner-actions">${undo ? "" : undoButtons()}
       <button type="button" class="secondary planner-btn" id="review-close">Close</button></div>`;
     act("#review-close", () => { w.stopFollow?.(); Object.assign(w, { followId: "", followed: null, stopFollow: null }); w.drawn = ""; draw(); }, "");
@@ -218,15 +225,19 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
       w.queue = w.queue.then(async () => {
         if (w.reviewId !== id || !w.dirty) return;
         w.dirty = false;
-        w.saving = w.rev + 1;
+        const rows = w.rows.map((r) => ({ ...r }));
+        const next = w.rev + 1;
+        w.sent = { rev: next, rows: signature(rows) };
         try {
-          await saveReview(id, w.rev, w.rows);
-          w.rev = w.saving;
+          await saveReview(id, next - 1, rows);
+          w.rev = next;
           w.failed = false;
           say("Saved.");
         } catch (err) {
           console.error(err);
-          w.failed = true;
+          w.sent = null;
+          // A newer table replaces these rows, so there is nothing of ours left to block Publish.
+          w.failed = err?.message !== "review-changed";
           say(err?.message === "review-changed" ? "The table changed on another screen. Check it again. What you typed last was not saved."
             : "Couldn't save your change. Check your connection, then change it again.");
         }
@@ -234,8 +245,9 @@ export function mountReview(host, { ownerEmail, sectionId, onBack, onScoresChang
       });
     }
     act("#review-publish", async () => {
+      const loads = w.loads;
       await w.queue;
-      if (w.failed) return;
+      if (w.failed || w.loads !== loads) return; // never approve a table he has not seen
       const out = w.rows.filter((r) => r.action === "publish" && !r.locked);
       const zero = out.filter((r) => r.score === 0).length;
       if (!confirm(`Publish ${plural(out.length, "score")}?${zero ? ` ${zero} of them ${zero === 1 ? "is" : "are"} 0.` : ""} Learners will see them.`)) return;

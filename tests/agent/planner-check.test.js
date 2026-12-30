@@ -1,5 +1,5 @@
 // Check all and Undo on the Firestore EMULATOR, with a made-up Claude and made-up work.
-import { existsSync, mkdtempSync, readFileSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -287,5 +287,40 @@ describe("sweep", () => {
     expect(existsSync(join(dirs.undoDir, `${ID}.jsonl`))).toBe(true);
     await sweep(8 * 24);
     expect((await job()).undoable).toBe(false);
+  });
+});
+
+describe("a publish that stops before its first score", () => {
+  it("can be cancelled when it wakes up more than a day later", async () => {
+    await sub("s1", "full");
+    await checked();
+    await approve();
+    await expect(go({ at: crashAt("claimed") })).rejects.toThrow("power cut");
+    expect((await job()).sendStartedAt).toBeDefined();
+    expect(await go({ now: Date.now() + 30 * 3600000 })).toBe("skipped");
+    expect((await job()).state).toBe("needs");
+    expect((await job()).sendStartedAt).toBeUndefined();
+  });
+
+  it("is cleared by the sweep", async () => {
+    await sub("s1", "full");
+    await checked();
+    await ref().update({ state: "needs", sendStartedAt: Timestamp.now() });
+    await sweeper.sweep({ ...dirs, now: Date.now() + 49 * 3600000 });
+    expect(await review()).toBeUndefined();
+    expect((await job()).sendStartedAt).toBeUndefined();
+  });
+
+  it("keeps the table and asks for a retry when an activity fails", async () => {
+    await sub("s1", "full");
+    await checked();
+    await approve();
+    // The key file turns unreadable after the check.
+    mkdirSync(join(keys.answerKeyPath("as1"), ".."), { recursive: true });
+    writeFileSync(keys.answerKeyPath("as1"), "not json");
+    expect(await go()).toBe("needs");
+    expect(await review()).toBeDefined();
+    expect(existsSync(join(dirs.checksDir, ID))).toBe(true);
+    expect((await doc("s1")).status).toBe("pending");
   });
 });

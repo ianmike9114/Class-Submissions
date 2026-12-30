@@ -31,3 +31,11 @@ The page works without it: it says "Laptop offline", and typed rows keep working
 ## Tests
 `npm run test:agent` uses the emulator and a made-up Claude. `npm run test:claude` makes one real Claude call
 with a made-up file that carries a hidden instruction; run it after changing `claude.mjs` or the prompt.
+
+## Check all
+
+Needs nothing new in the settings. Under `LMS_HELPER_DIR` it keeps `checks/<jobId>` (counts and versions, no photos,
+removed after publish, cancel or 48 hours) and `undo/<jobId>.jsonl` (keep these: they are the only way to take
+scores back). Restart the helper after an update so it picks up the new job types.
+
+`node tests/agent/real-check.manual.mjs` runs the real Claude on four made-up worksheets (uses your plan).

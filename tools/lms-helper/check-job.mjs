@@ -236,6 +236,7 @@ export const publishCheck = ({ checksDir, undoDir, clock = Date.now }) => async 
   if (!job.step && (!have || checkHashOf(kept) !== job.preview?.checkHash)) return { needs: "noCheck" };
 
   const changed = new Set();
+  let failed = false;
   let skipped = 0, wanted = 0;
   if (have) {
     const runs = [];
@@ -254,9 +255,12 @@ export const publishCheck = ({ checksDir, undoDir, clock = Date.now }) => async 
         for (const e of r.errors) if (/changed/.test(e.reason)) changed.add(e.submissionId);
       } catch (e) {
         if (e.crash) throw e;
+        // A deleted activity has nothing to publish. Anything else is worth "Try again".
+        if (!/^Assignment .* not found/.test(e.message)) failed = true;
       }
     };
     for (const r of runs) await publish({ ...r, dryRun: true });
+    if (failed) return { needs: "sendError" };
     at("checked");
     await save("publishing"); // before the first score
     at("marked");
@@ -271,6 +275,7 @@ export const publishCheck = ({ checksDir, undoDir, clock = Date.now }) => async 
   for (const { line } of done) {
     try { await touchStudentSubs(line.studentUID, line.sectionId); } catch { unmarked = true; }
   }
+  if (failed) return { needs: "sendError" }; // the table and the record stay, so a retry goes on
   if (unmarked) return { needs: "marker" };
   for (const { id } of done) changed.delete(id);
   return {
