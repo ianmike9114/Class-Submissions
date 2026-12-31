@@ -229,6 +229,28 @@ test("question-bank quiz: create, take, resume, review and edit with questions k
 
   await t.close();
 
+  // A hand-made submission can list the whole bank (the rules don't cap it):
+  // the real draw is pre-filled, the longer list is flagged and left blank.
+  const scoreBox = `[id="score-${quiz.id}_${uid}"]`;
+  const review = async () => {
+    const p = await teacherPage(page);
+    await openSection(p, "Lists Subject", "Section Lists");
+    await p.locator(`#assignments-list [data-open="${quiz.id}"]`).click();
+    await p.locator(`[data-review="${quiz.id}_${uid}"]`).click();
+    await expect(p.locator(scoreBox)).toBeVisible();
+    return p;
+  };
+  t = await review();
+  await expect(t.locator(scoreBox)).not.toHaveValue("");
+  await expect(t.locator("#submissions-list")).not.toContainText("gives each student 5.");
+  await t.close();
+
+  await write("submissions", `${quiz.id}_${uid}`, { ...sub, quizServed: [...byId.keys()] });
+  t = await review();
+  await expect(t.locator("#submissions-list")).toContainText("lists 6 items, but this quiz gives each student 5.");
+  await expect(t.locator(scoreBox)).toHaveValue("");
+  await t.close();
+
   // Deleting the quiz removes its questions with it.
   t = await teacherPage(page);
   await openSection(t, "Lists Subject", "Section Lists");

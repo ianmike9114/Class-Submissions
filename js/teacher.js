@@ -5266,10 +5266,16 @@ function describeQuizKey(q, keyVal) {
 function quizResultHtml(submissionId, s, a, quiz) {
   const { key, attempts } = quiz;
   const questions = servedFor(s, a);
+  // quizServed comes from the student's device and the rules don't cap it. A
+  // longer list than the bank draw is also what lowering the draw after they
+  // started looks like, so it is flagged, not cut: the teacher types the score.
+  const draw = Number(a.quiz?.drawCount) || 0;
+  const overDraw = draw > 0 && questions.length > draw;
   const log = s.quizLog || {};
   const attempt = attempts.get(s.studentUID);
   const limitSec = quizTimeLimitSeconds(questions.length, a.quiz?.secondsPerItem);
   const flags = [];
+  if (overDraw) flags.push(`&#9888; This submission lists ${questions.length} items, but this quiz gives each student ${draw}. The score is not pre-filled. Unless you lowered that number after they started, it did not come from the quiz screen.`);
   if (log.breachSubmitted) flags.push(`&#128680; Auto-submitted after ${Number(log.breaches) || 3} breaches`);
   if (log.fullscreenExits > 0) flags.push(`&#9888; Exited full screen ${Number(log.fullscreenExits)}&times;`);
   if (log.leftCount > 0) flags.push(`&#9888; Left the quiz screen ${Number(log.leftCount)}&times;`);
@@ -5294,7 +5300,8 @@ function quizResultHtml(submissionId, s, a, quiz) {
   }
   const overrides = quiz.overrides.get(submissionId) || {};
   const { score, total, perItem } = scoreQuiz(questions, key, s.quizAnswers || {}, overrides);
-  quizAutoScores.set(submissionId, score);
+  if (overDraw) quizAutoScores.delete(submissionId);
+  else quizAutoScores.set(submissionId, score);
   const rows = questions.map((q) => {
     const ok = perItem[q.id];
     const acceptBox = q.type === "id" && s.quizAnswers?.[q.id] && (!ok || overrides[q.id])
@@ -5325,9 +5332,10 @@ function wireQuizReview(list, ownedDocs, quiz) {
     quiz.overrides.set(subId, ov);
     const s = ownedDocs.find((d) => d.id === subId)?.data();
     const { score } = scoreQuiz(s ? servedFor(s, quiz.assignment) : quiz.questions, quiz.key, s?.quizAnswers || {}, ov);
-    quizAutoScores.set(subId, score);
+    if (quizAutoScores.has(subId)) quizAutoScores.set(subId, score);
     const scoreEl = list.querySelector(`[data-quiz-score="${CSS.escape(subId)}"]`);
     if (scoreEl) scoreEl.textContent = score;
+    if (!quizAutoScores.has(subId)) return; // not pre-filled - see quizResultHtml
     const box = el(`score-${subId}`);
     if (box) box.value = score;
   };
@@ -5481,7 +5489,7 @@ async function openReview(submissionId) {
       <label>Feedback</label>
       <textarea id="feedback-${escAttr(submissionId)}" rows="3">${escAttr(draft.feedback || "")}</textarea>
       <button data-publish="${escAttr(submissionId)}">Publish to student</button>
-      ${isQuiz ? `<div class="muted" style="margin-top:0.4rem; font-size:0.85em;">Score is pre-filled from the auto-check (including any answers you ticked "Accept"). Publish shows the score to the student - correct answers stay hidden.</div>`
+      ${isQuiz ? `<div class="muted" style="margin-top:0.4rem; font-size:0.85em;">${quizAutoScores.has(submissionId) ? `Score is pre-filled from the auto-check (including any answers you ticked "Accept").` : "Score is not pre-filled - check the answers and type it."} Publish shows the score to the student - correct answers stay hidden.</div>`
         : `<button type="button" class="secondary" data-return="${escAttr(submissionId)}">Return for revision</button>
       <div class="muted" style="margin-top:0.4rem; font-size:0.85em;">Return for revision unlocks editing for the student to redo the work; Publish finalizes the grade and locks it.</div>`}
       <details data-attempts="${escAttr(submissionId)}" style="margin-top:0.6rem;">
