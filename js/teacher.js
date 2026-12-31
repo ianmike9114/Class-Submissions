@@ -10,9 +10,9 @@ import { getGeminiKey, setGeminiKey, getGroqKey, setGroqKey, runRubricCheck, gen
 import { extractLessonText } from "./lesson-text.js?v=2";
 import {
   QUIZ_MIN_ITEMS, QUIZ_MAX_ITEMS, QUIZ_MAX_BANK, servedQuestions, choiceLengthWarning, countChoiceLengthWarnings, QUIZ_TYPES, QUIZ_GRACE_SECONDS, splitQuiz, joinQuiz, validateQuizItems,
-  parseGeneratedQuiz, newItemId, splitAccepted, scoreQuiz, quizTimeLimitSeconds, formatDuration,
+  parseGeneratedQuiz, newItemId, splitAccepted, scoreQuiz, recordedQuestions, quizTimeLimitSeconds, formatDuration,
   balanceAnswerPositions, answerPatternWarning,
-} from "./quiz.js?v=9";
+} from "./quiz.js?v=10";
 import { mergeSection, rosterEntries, rosterNames, quizCount } from "./private-data.js?v=1";
 import { getEmailConfig, saveEmailConfig, notifySection } from "./notify.js";
 import { toEmbedUrl, toPrintUrl, openInChromeButton, wireOpenInChromeButtons, extractFirstEmbeddableUrl, embedBlockFor } from "./embed.js?v=9";
@@ -5244,10 +5244,7 @@ function quizSizeLabel(a) {
 // (quizServed), or rebuilt from the same per-student seed for older ones.
 function servedFor(s, a) {
   const all = a.quiz?.questions || [];
-  if (Array.isArray(s.quizServed) && s.quizServed.length) {
-    const byId = new Map(all.map((q) => [q.id, q]));
-    return s.quizServed.map((id) => byId.get(id)).filter(Boolean);
-  }
+  if (Array.isArray(s.quizServed) && s.quizServed.length) return recordedQuestions(all, s.quizServed);
   return servedQuestions(all, a.quiz?.drawCount, s.studentUID + s.assignmentId);
 }
 

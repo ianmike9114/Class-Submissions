@@ -291,9 +291,10 @@ service cloud.firestore {
 
     // ---------- submissions (grades/links - fully owner-scoped on read) ----------
     match /submissions/{submissionId} {
+      // Decided by the assignment alone: quiz fields on any other assignment
+      // do not lift its deadline.
       function isQuizWork(data) {
-        return data.keys().hasAny(['quizAnswers', 'quizServed', 'quizLog', 'quizSubmittedAt'])
-          || assignmentData(data.assignmentId).get('allowedFileTypes', '') == 'quiz';
+        return assignmentData(data.assignmentId).get('allowedFileTypes', '') == 'quiz';
       }
 
       // A new submission must start as pending and carry no grading fields,
@@ -323,6 +324,10 @@ service cloud.firestore {
                     && isNowMillis(request.resource.data.submittedAt)
                     && isShortText(request.resource.data.studentName)
                     && (!('quizLog' in request.resource.data) || request.resource.data.quizLog is map)
+                    // Each served item once: a repeat would be scored again.
+                    && (!('quizServed' in request.resource.data)
+                        || (request.resource.data.quizServed is list
+                            && request.resource.data.quizServed.toSet().size() == request.resource.data.quizServed.size()))
                     && (!('quizSubmittedAt' in request.resource.data)
                         || request.resource.data.quizSubmittedAt == request.time)
                     && request.resource.data.status == "pending"
@@ -473,6 +478,7 @@ service cloud.firestore {
                               .get('ownerEmail', "galutira.ianjoseph.f@gmail.com")
                     && isApprovedIn(assignmentData(request.resource.data.assignmentId).get('sectionId', ''),
                                     request.resource.data)
+                    && assignmentData(request.resource.data.assignmentId).get('allowedFileTypes', '') == 'quiz'
                     && isOpen(assignmentData(request.resource.data.assignmentId))
                     && (!('studentName' in request.resource.data)
                         || isShortText(request.resource.data.studentName))
@@ -483,8 +489,15 @@ service cloud.firestore {
     // ---------- invites (teacher adds a student by Gmail; consumed/deleted
     // on auto-join at sign-in - see js/student.js's applyPendingInvites()) ----------
     match /invites/{inviteId} {
+      // A teacher invites only into their own section. The enrollment rule
+      // looks an invite up by its id alone, so the id must say the same section
+      // and email as the data. No "_" in the section id (the app's ids are
+      // alphanumeric), or "secA_juan" + "cruz@x" would read as "secA" + "juan_cruz@x".
       allow create: if isSuperAdmin()
-                    || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email);
+                    || (isGrantedTeacher() && request.resource.data.ownerEmail == request.auth.token.email
+                        && request.resource.data.sectionId.matches('[^_]+')
+                        && inviteId == request.resource.data.sectionId + '_' + request.resource.data.studentEmail
+                        && sectionOwner(request.resource.data.sectionId) == request.auth.token.email);
       // Direct ownerEmail comparison for the owner path - see the submissions
       // read rule above for why canActAsOwner() can't be used for LIST queries.
       allow read: if isSignedIn()

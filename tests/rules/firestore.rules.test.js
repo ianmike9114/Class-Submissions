@@ -1326,6 +1326,67 @@ describe.each([
   });
 });
 
+describe("audit gaps: invites, quiz start records, served items", () => {
+  const a = () => ctxFor("ua", TEACHER_A);
+  const b = () => ctxFor("ub", TEACHER_B);
+  const invite = (over = {}) => ({ studentEmail: "s1@x.com", studentName: "Juan", sectionId: "secA", ownerEmail: TEACHER_A, ...over });
+  const putInvite = (db, id, data) => setDoc(doc(db, "invites", id), data);
+  const started = () => seed("quizAttempts/a1_student9", { assignmentId: "a1", studentUID: "student9", ownerEmail: TEACHER_A });
+  const attempt = () => ({ assignmentId: "a1", studentUID: "student9", studentName: "Juan", ownerEmail: TEACHER_A, startedAt: serverTimestamp() });
+  const answers = (served) => work({ link: "", quizAnswers: { q1: "a" }, quizServed: served, quizLog: {}, quizSubmittedAt: serverTimestamp() });
+
+  describe("an invite stays inside the teacher's own section", () => {
+    it("another teacher cannot invite into my section", async () => {
+      await assertFails(putInvite(b(), "secA_s1@x.com", invite({ ownerEmail: TEACHER_B })));
+    });
+    it("an invite id cannot name a different section than its data", async () => {
+      await assertFails(putInvite(b(), "secA_s1@x.com", invite({ sectionId: "secB", ownerEmail: TEACHER_B })));
+    });
+    it("an underscore cannot make one section's invite read as another's", async () => {
+      await seed("sections/secA_juan", { ownerEmail: TEACHER_B });
+      await assertFails(putInvite(b(), "secA_juan_cruz@x.com",
+        invite({ sectionId: "secA_juan", studentEmail: "cruz@x.com", ownerEmail: TEACHER_B })));
+    });
+    it("the owner and the super admin can still invite", async () => {
+      await assertSucceeds(putInvite(a(), "secA_s1@x.com", invite()));
+      await assertSucceeds(putInvite(a(), "secA_juan_cruz@x.com", invite({ studentEmail: "juan_cruz@x.com" })));
+      const boss = ctxFor("adm", SUPER_ADMIN);
+      await assertSucceeds(putInvite(boss, "secA_s2@x.com", invite({ studentEmail: "s2@x.com" })));
+      await assertSucceeds(putInvite(boss, "secLegacy_s2@x.com",
+        invite({ sectionId: "secLegacy", studentEmail: "s2@x.com", ownerEmail: SUPER_ADMIN })));
+    });
+  });
+
+  describe("a start record is only for quizzes", () => {
+    it("cannot start an assignment that is not a quiz", async () => {
+      await asg();
+      await assertFails(setDoc(doc(s9(), "quizAttempts", "a1_student9"), attempt()));
+    });
+    it("an existing start record does not reopen a closed non-quiz assignment", async () => {
+      await asg({ dueDate: phDate(-2) });
+      await started();
+      await assertFails(setDoc(sub9(), work()));
+      await assertFails(setDoc(sub9(), answers(["q1"])));
+    });
+  });
+
+  describe("served items are listed once", () => {
+    beforeEach(async () => {
+      await asg({ allowedFileTypes: "quiz" });
+      await started();
+    });
+    it("refuses a repeated item", async () => {
+      await assertFails(setDoc(sub9(), answers(["q1", "q1"])));
+    });
+    it("refuses a served list that is not a list", async () => {
+      await assertFails(setDoc(sub9(), answers("q1")));
+    });
+    it("accepts different items", async () => {
+      await assertSucceeds(setDoc(sub9(), answers(["q2", "q1"])));
+    });
+  });
+});
+
 // ---------- Lesson Planner (runs 2a to 4): the site owner only ----------
 describe("lesson planner collections", () => {
   // The second entry of isSuperAdmin()'s list: a super admin who is not the owner.
