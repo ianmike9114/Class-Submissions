@@ -1475,7 +1475,13 @@ const switchPatches = [
   // loadSubmissions(): for a quiz, its review data arrives after the submissions.
   afterStatement(/quizQuestions\(assignmentId, a\)[^\r\n]*\r?\n\s*\]\);/,
     `await window.e2eHold?.("review", assignmentId);`),
-  [/$/, () => `\nwindow.e2eOpen = openAssignment;\n`],
+  // openSubject() and openSection(): the subject or class arrives late.
+  afterStatement(/const subject = \(await getDoc\(doc\(db, "subjects", subjectId\)\)\)\.data\(\);/,
+    `await window.e2eHold?.("subject", subjectId);`),
+  afterStatement(/state\.assignmentId = null;\s*const section = await loadSection\(sectionId\);/,
+    `await window.e2eHold?.("section", sectionId);`),
+  // The bell, badges and search jumps call these directly.
+  [/$/, () => `\nwindow.e2eOpen = openAssignment;\nwindow.e2eGo = goToAssignment;\nwindow.e2eJump = (name, id) => { highlightStudentName = name; openAssignment(id); };\n`],
 ];
 
 async function openSwitcher(browser, key) {
@@ -1538,6 +1544,12 @@ async function openSwitcher(browser, key) {
   await openGroups();
   return {
     ctx, p, errors, id,
+    home: () => p.locator("#go-home").click(),
+    // Only this view is showing.
+    on: async (view) => {
+      await expect(p.locator(`#${view}`)).toBeVisible();
+      await expect(p.locator("#view-assignment")).toBeHidden();
+    },
     tap: (title) => p.locator("#assignments-list .assign-row", { hasText: title }).locator("[data-open]").first().click(),
     back: async () => { await p.locator("#back-to-section").click(); await openGroups(); },
     hold: (kind, name) => p.evaluate((v) => { window.e2eBlock = v; }, `${kind}:${id(name)}`),
@@ -1652,6 +1664,118 @@ test("switching: editing one assignment and saving stores and shows the change",
   await expect(t.p.locator("#assignment-view-title")).toHaveText("Alpha task, revised");
   await expect(t.p.locator("#edit-assignment-total-points")).toHaveValue("20");
   expect(await readDoc(`assignments/${t.id("alpha")}`)).toMatchObject({ title: "Alpha task, revised", instructions: "alpha text", totalPoints: 20 });
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: Home while an assignment is loading keeps the teacher on Home", async ({ browser }) => {
+  const t = await openSwitcher(browser, "home");
+  await t.hold("details", "alpha");
+  await t.tap("Alpha task");
+  await t.held();
+  await t.home();
+  await t.release();
+  await t.on("view-subjects");
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: Back to section while the next assignment is loading stays on the section", async ({ browser }) => {
+  const t = await openSwitcher(browser, "leave");
+  await t.tap("Alpha task");
+  await expect.poll(t.names).toEqual(["ALPHA LEARNER"]);
+  await t.hold("details", "bravo");
+  await t.p.evaluate((bravo) => { window.e2eOpen(bravo); }, t.id("bravo"));
+  await t.held();
+  await t.back();
+  await t.release();
+  await t.on("view-section");
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: Home while a subject is loading keeps the teacher on Home", async ({ browser }) => {
+  const t = await openSwitcher(browser, "subject");
+  await t.home();
+  await t.hold("subject", "subj");
+  await t.p.locator("#subjects-list [data-open]", { hasText: "Open" }).first().click();
+  await t.held();
+  await t.home();
+  await t.release();
+  await t.on("view-subjects");
+  await expect(t.p.locator("#view-subject")).toBeHidden();
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+for (const kind of ["subject", "section"]) {
+  test(`switching: a jump to an assignment stops when the teacher leaves while the ${kind} loads`, async ({ browser }) => {
+    const t = await openSwitcher(browser, `jump-${kind}`);
+    await t.home();
+    await t.hold(kind, kind === "subject" ? "subj" : "sec");
+    await t.p.evaluate((ids) => { window.e2eGo(...ids); }, [t.id("subj"), t.id("sec"), t.id("alpha")]);
+    await t.held();
+    await t.home();
+    await t.release();
+    await t.p.waitForTimeout(1500);
+    await t.on("view-subjects");
+    await expect(t.p.locator("#view-section")).toBeHidden();
+    expect(t.errors).toEqual([]);
+    await t.ctx.close();
+  });
+}
+
+test("switching: nothing of A stays under B's title while B's submissions load", async ({ browser }) => {
+  const t = await openSwitcher(browser, "stale");
+  await seedDocs({
+    [`submissions/${t.id("alpha")}_s3`]: { assignmentId: t.id("alpha"), studentUID: "s3", studentName: "GRADED LEARNER", ownerEmail: SWITCHER, status: "published", submittedAt: 1, link: "https://example.com/work", finalGrade: { score: 9 } },
+  });
+  await t.tap("Alpha task");
+  await expect(t.p.locator("#scores-summary")).toContainText("1 graded");
+  await t.back();
+  await t.hold("subs", "bravo");
+  await t.tap("Bravo task");
+  await t.held();
+  await expect(t.p.locator("#assignment-view-title")).toHaveText("Bravo task");
+  expect.soft(await t.names()).toEqual([]);
+  await expect.soft(t.p.locator("#scores-summary")).toBeEmpty();
+  await expect.soft(t.p.locator("#images-gallery")).toBeEmpty();
+  await t.release();
+  await expect.poll(t.names).toEqual(["BRAVO LEARNER"]);
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: a search highlight for A is not carried over to B", async ({ browser }) => {
+  const t = await openSwitcher(browser, "mark");
+  await t.hold("details", "alpha");
+  await t.p.evaluate((alpha) => { window.e2eJump("LEARNER", alpha); }, t.id("alpha"));
+  await t.held();
+  await t.tap("Bravo task");
+  await expect.poll(t.names).toEqual(["BRAVO LEARNER"]);
+  await t.release();
+  await expect(t.p.locator("#submissions-list [data-search-highlight]")).toHaveCount(0);
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: a search highlight still marks the row it was meant for", async ({ browser }) => {
+  const t = await openSwitcher(browser, "marked");
+  await t.p.evaluate((alpha) => { window.e2eJump("LEARNER", alpha); }, t.id("alpha"));
+  await expect(t.p.locator("#submissions-list [data-search-highlight]")).toHaveCount(1);
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: Back after editing a title shows the new title in the class list", async ({ browser }) => {
+  const t = await openSwitcher(browser, "retitle");
+  await t.tap("Alpha task");
+  await expect.poll(t.names).toEqual(["ALPHA LEARNER"]);
+  await t.p.locator("#view-assignment details", { has: t.p.locator("#edit-assignment-form") }).evaluate((d) => { d.open = true; });
+  await t.p.fill("#edit-assignment-title", "Alpha task, renamed");
+  await t.save();
+  await t.back();
+  await expect(t.p.locator("#assignments-list")).toContainText("Alpha task, renamed");
   expect(t.errors).toEqual([]);
   await t.ctx.close();
 });

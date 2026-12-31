@@ -59,8 +59,22 @@ when needed. Read before editing this area; add new notes for this area here.
   is drawn, or kept in `subsMemo`, under the wrong assignment. The edit form
   also carries its own `data-assignment-id` / `data-section-id` (set when the
   form is filled) and Save uses those, not `state`: while the next assignment
-  is still loading, the previous one's form is still on screen. Any new await in
-  these two functions needs the same check. `openSubject()` is not covered.
+  is still loading, the previous one's form is still on screen.
+- **A late answer never moves the teacher.** `show()` and each of
+  `openSubject()`, `openSection()`, `openAssignment()` bump `navSeq`, and
+  `show()` forgets `state.assignmentId` on every other view. A superseded open
+  returns `{ stale: true }`; anything that chains opens (notification jumps,
+  search, quizzes tab, restore on refresh) stops there. Any new await in these
+  functions needs the same check. `openEnrolled()`, `openRecords()` and the
+  other tabs are not covered.
+- **Nothing of the last assignment stays under the next title.** While another
+  assignment's submissions load, its totals, gallery and cards are cleared
+  (`drawnSubsId`). A search or score-table highlight belongs to the one open it
+  was set for.
+- **Saving an assignment reloads the class list** (one read of the section's
+  assignments per save, plus the pending badges' cached rollup), so Back shows
+  the new title and the planner gets the new values. `loadAssignments()` drops
+  an answer for a class that is no longer open.
 - **Student own-submissions cache + `enrollment.subsVersion` marker.**
   `js/student.js` caches each section's own submissions (`lms.subCache.<uid>`,
   1h TTL, photo-heavy sections dropped by `fitToBudget()`) and refetches a
