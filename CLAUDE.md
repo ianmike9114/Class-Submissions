@@ -62,11 +62,33 @@ zero-cost guarantee, don't add silently.
 Full setup steps: `README.md`. This file for **where to edit**, not how
 to deploy.
 
+## Task workflow
+
+When the owner hands over a task, carry it through these steps without
+waiting to be asked for each one.
+
+1. Work on a new branch from the latest `origin/main`.
+2. Bug: reproduce it with a failing test first, then fix only what
+   reproduces. Feature: write its test first. Test on emulators with
+   made-up accounts, never live data.
+3. Run `npm test`, `test:agent`, `test:rules`, `e2e` and `e2e:flows`,
+   one at a time (they share port 8080).
+4. Run `npm run bump` if the site's files changed, and update the
+   matching design note.
+5. Commit, push and open a pull request. Wait for the checks.
+6. Merge: ask the owner first. If the owner has said they are away,
+   merge once all checks are green, unless the change touches
+   `firestore.rules` or live data.
+7. After a merge, confirm the deploy, the live `version.json` and the
+   production smoke run. Report what was and was not checked.
+
+Never run `firebase deploy` unless the owner asks.
+
 ## Commands
 
-No `package.json`, no bundler, no lint config, no test suite, no CI —
-pure static site, zero build tooling, by design (see "no build step"
-below). Nothing to `npm install`/build/lint/test.
+No bundler or build step: the site deploys as plain static files.
+`package.json` holds dev-only tests and tools (`npm ci` first). CI runs
+unit, rules, page smoke and user flow tests on every pull request.
 
 - **Preview locally**: `python -m http.server 8420` from repo root (also
   configured in `.claude/launch.json`), then open `http://localhost:8420`.
