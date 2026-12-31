@@ -4138,7 +4138,8 @@ function renderAssignmentContext(a) {
 async function openAssignment(assignmentId) {
   state.assignmentId = assignmentId;
   const data = (await getDoc(doc(db, "assignments", assignmentId))).data();
-  state.assignmentSectionId = data.sectionId || null; // for touchSection() on save
+  // Another assignment was opened while this one was loading: leave it alone.
+  if (state.assignmentId !== assignmentId) return { done: Promise.resolve() };
   const isMaterial = data.type === "material";
   el("assignment-view-title").textContent = data.title;
   el("edit-assignment-title").value = data.title || "";
@@ -4161,6 +4162,10 @@ async function openAssignment(assignmentId) {
   // stay `required` (a hidden required field blocks submit).
   const editForm = el("edit-assignment-form");
   editForm.dataset.type = isMaterial ? "material" : "assignment";
+  // Save writes to the assignment whose details fill the form, which is not
+  // state.assignmentId while the next one is still loading.
+  editForm.dataset.assignmentId = assignmentId;
+  editForm.dataset.sectionId = data.sectionId || "";
   editForm.querySelectorAll(".assignment-only").forEach((n) => n.classList.toggle("hidden", isMaterial));
   el("edit-assignment-total-points").required = !isMaterial;
   resetQuizBuilder("edit-assignment-quiz-builder");
@@ -4172,6 +4177,7 @@ async function openAssignment(assignmentId) {
         .then((snap) => snap.data().count > 0).catch(() => true),
       quizQuestions(assignmentId, data).catch((err) => { console.error(err); return null; }),
     ]);
+    if (state.assignmentId !== assignmentId) return { done: Promise.resolve() };
     const answers = keySnap?.exists() ? keySnap.data().answers : {};
     // No builder when the questions can't be read, so Save can't overwrite them.
     if (!questions) alert("Couldn't load this quiz's questions. Press Refresh before editing it.");
@@ -4209,7 +4215,7 @@ async function openAssignment(assignmentId) {
 
 el("edit-assignment-form").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const assignmentId = state.assignmentId;
+  const { assignmentId, sectionId } = e.target.dataset;
   const isMaterial = e.target.dataset.type === "material";
   const base = {
     title: el("edit-assignment-title").value.trim(),
@@ -4251,11 +4257,11 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
     } else {
       await updateDoc(ref, payload);
     }
-    await touchSection(state.assignmentSectionId, { changed: [assignmentId] });
+    await touchSection(sectionId, { changed: [assignmentId] });
   });
   if (!done) return;
   toast("Saved.");
-  await openAssignment(assignmentId);
+  if (state.assignmentId === assignmentId) await openAssignment(assignmentId);
   // Back does not reload the class list, so the planner is told here.
   const cached = state.sectionPosts?.posts.find((p) => p.id === assignmentId);
   if (cached) {
@@ -4950,22 +4956,30 @@ let highlightStudentName = "";
 // (opening the assignment, delete, redo, retake, rename...) fetches fresh.
 let subsMemo = null; // { assignmentId, docs, aDoc, quizRaw }
 async function loadSubmissions(opts = {}) {
+  const assignmentId = state.assignmentId;
   const filter = el("submission-filter").value;
   const highlight = highlightStudentName;
   highlightStudentName = "";
   let memo = subsMemo;
-  if (!(opts.reuse && memo && memo.assignmentId === state.assignmentId)) {
-    const q = ownerScopedQuery("submissions", where("assignmentId", "==", state.assignmentId));
-    const [freshSnap, freshA] = await Promise.all([getDocs(q), getDoc(doc(db, "assignments", state.assignmentId))]);
-    memo = subsMemo = { assignmentId: state.assignmentId, docs: freshSnap.docs, aDoc: freshA, quizRaw: null };
+  if (!(opts.reuse && memo && memo.assignmentId === assignmentId)) {
+    const q = ownerScopedQuery("submissions", where("assignmentId", "==", assignmentId));
+    const [freshSnap, freshA] = await Promise.all([getDocs(q), getDoc(doc(db, "assignments", assignmentId))]);
+    // Late answer: don't draw or remember it under the assignment now open.
+    if (state.assignmentId !== assignmentId) return;
+    memo = subsMemo = { assignmentId, docs: freshSnap.docs, aDoc: freshA, quizRaw: null };
   }
   if (opts.patch) memo.docs = memo.docs.map((d) => (d.id === opts.patch.id ? patchedDoc(d, opts.patch.data) : d));
   const snap = { docs: memo.docs };
   const aDoc = memo.aDoc;
   const ownedDocs = snap.docs.filter((d) => ownedByViewAs(d.data()));
+  const a = aDoc.data() || {};
+  const isQuiz = a.allowedFileTypes === "quiz";
+  // Waited for before anything is drawn, so the screen is updated in one go.
+  const quiz = isQuiz ? await loadQuizReviewData(assignmentId, a, ownedDocs, memo) : null;
+  if (state.assignmentId !== assignmentId) return;
   renderScoresSummary(ownedDocs.map((d) => d.data()), aDoc.data()?.totalPoints);
   renderImagesGallery(ownedDocs.map((d) => ({ ...d.data(), id: d.id })), aDoc.data()?.title || "submissions", {
-    assignmentId: state.assignmentId,
+    assignmentId,
     sectionId: aDoc.data()?.sectionId,
     subjectName: state.subjectName,
     sectionName: el("section-view-name").textContent,
@@ -4973,9 +4987,6 @@ async function loadSubmissions(opts = {}) {
   });
   const list = el("submissions-list");
   list.innerHTML = "";
-  const a = aDoc.data() || {};
-  const isQuiz = a.allowedFileTypes === "quiz";
-  const quiz = isQuiz ? await loadQuizReviewData(state.assignmentId, a, ownedDocs, memo) : null;
   if (quiz) list.appendChild(quiz.unfinishedCard);
   // Pending (and AI-drafted, still unreviewed) submissions need the
   // teacher's attention most - surface those first instead of leaving them

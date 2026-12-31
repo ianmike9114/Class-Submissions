@@ -1455,3 +1455,203 @@ test("a topic name with no spaces wraps on a 375px phone, on both pages", async 
   expect(await pageWidth(owner.p)).toBeLessThanOrEqual(viewport.width);
   await owner.ctx.close();
 });
+
+// Switching assignments on a slow connection: a late answer for assignment A
+// must never show, or be saved, under assignment B. The page script is served
+// with a hold point after each fetch, so a test decides which answer is late.
+const SWITCHER = "switch.teacher@test.com";
+
+const afterStatement = (pattern, extra) => [pattern, (m) => `${m} ${extra}`];
+const switchPatches = [
+  // openAssignment(): the assignment document itself arrives late.
+  afterStatement(/\(await getDoc\(doc\(db, "assignments", assignmentId\)\)\)\.data\(\);/,
+    `await window.e2eHold?.("details", assignmentId);`),
+  // openAssignment(): the quiz key, attempt count and questions arrive late.
+  afterStatement(/quizQuestions\(assignmentId, data\)[^\r\n]*\r?\n\s*\]\);/,
+    `await window.e2eHold?.("quiz", assignmentId);`),
+  // loadSubmissions(): the submissions arrive late.
+  [/const \[freshSnap, freshA\] = await Promise\.all\(\[[^\r\n]*\]\);/,
+    (m) => `const e2eId = state.assignmentId; ${m} await window.e2eHold?.("subs", e2eId);`],
+  // loadSubmissions(): for a quiz, its review data arrives after the submissions.
+  afterStatement(/quizQuestions\(assignmentId, a\)[^\r\n]*\r?\n\s*\]\);/,
+    `await window.e2eHold?.("review", assignmentId);`),
+  [/$/, () => `\nwindow.e2eOpen = openAssignment;\n`],
+];
+
+async function openSwitcher(browser, key) {
+  await seedTeacher(SWITCHER);
+  const id = (name) => `${key}-${name}`;
+  const base = { ownerEmail: SWITCHER, sectionId: id("sec"), subjectId: id("subj"), type: "assignment", component: "written", allowedFileTypes: "document", lesson: "Week 1" };
+  const sub = (assignment, student) => ({ assignmentId: id(assignment), studentUID: student, studentName: student, ownerEmail: SWITCHER, status: "pending", submittedAt: Date.now(), link: "https://example.com/work" });
+  // One teacher per test run of this group, so only this test's subject shows.
+  const env = await testEnvironment();
+  await env.withSecurityRulesDisabled(async (c) => {
+    const old = await getDocs(collection(c.firestore(), "subjects"));
+    for (const d of old.docs) if (d.data().ownerEmail === SWITCHER) await updateDoc(d.ref, { ownerEmail: "parked@test.com" });
+  });
+  await seedDocs({
+    [`subjects/${id("subj")}`]: { name: `Switching ${key}`, gradeLevel: "Grade 12", ownerEmail: SWITCHER, createdAt: 1 },
+    [`sections/${id("sec")}`]: { name: "Sec Switch", subjectId: id("subj"), ownerEmail: SWITCHER, createdAt: 1 },
+    [`assignments/${id("alpha")}`]: { ...base, title: "Alpha task", instructions: "alpha text", totalPoints: 10, createdAt: 1 },
+    [`assignments/${id("bravo")}`]: { ...base, title: "Bravo task", instructions: "bravo text", totalPoints: 50, createdAt: 2 },
+    [`assignments/${id("quiz")}`]: { ...base, title: "Quiz task", allowedFileTypes: "quiz", totalPoints: 1, createdAt: 3, quiz: { secondsPerItem: 60 } },
+    [`quizItems/${id("quiz")}`]: { ownerEmail: SWITCHER, questions: [{ id: "q1", type: "tf", text: "Made-up item" }] },
+    [`quizKeys/${id("quiz")}`]: { assignmentId: id("quiz"), ownerEmail: SWITCHER, answers: { q1: true }, v: 2 },
+    [`submissions/${id("alpha")}_s1`]: sub("alpha", "ALPHA LEARNER"),
+    [`submissions/${id("bravo")}_s2`]: sub("bravo", "BRAVO LEARNER"),
+  });
+
+  // Without serviceWorkers: "block" the offline cache serves the real file.
+  const ctx = await browser.newContext({ serviceWorkers: "block" });
+  const p = await ctx.newPage();
+  await blockProduction(p);
+  const errors = trackPageErrors(p);
+  p.on("dialog", (d) => d.accept());
+  let patched = false;
+  await p.route("**/js/teacher.js*", async (route) => {
+    const response = await route.fetch();
+    let body = await response.text();
+    for (const [find, replace] of switchPatches) {
+      expect(body, `teacher.js no longer matches ${find}`).toMatch(find);
+      body = body.replace(find, replace);
+    }
+    patched = true;
+    await route.fulfill({ response, body });
+  });
+  await p.addInitScript(() => {
+    window.e2eHold = (kind, assignmentId) => {
+      if (window.e2eBlock !== `${kind}:${assignmentId}`) return null;
+      window.e2eBlock = "";
+      return new Promise((release) => { window.e2eRelease = release; });
+    };
+  });
+  await signIn(p, SWITCHER, "Switch Teacher");
+  await p.waitForURL(/teacher\.html/);
+  await p.locator("#subjects-list [data-open]", { hasText: "Open" }).first().click();
+  await p.locator("#sections-list [data-open]").first().click();
+  await expect(p.locator("#assignments-list")).toContainText("Alpha task");
+  expect(patched, "teacher.js was not rewritten").toBe(true);
+
+  // Only the groups that hold assignment rows, or the "..." menus cover the buttons.
+  const openGroups = () => p.evaluate(() => document.querySelectorAll("#assignments-list details")
+    .forEach((d) => { if (d.querySelector(".assign-row")) d.open = true; }));
+  await openGroups();
+  return {
+    ctx, p, errors, id,
+    tap: (title) => p.locator("#assignments-list .assign-row", { hasText: title }).locator("[data-open]").first().click(),
+    back: async () => { await p.locator("#back-to-section").click(); await openGroups(); },
+    hold: (kind, name) => p.evaluate((v) => { window.e2eBlock = v; }, `${kind}:${id(name)}`),
+    // Waits until the held request is really waiting, then lets it finish.
+    release: async () => {
+      await p.evaluate(() => { window.e2eRelease(); window.e2eRelease = null; });
+      await p.waitForTimeout(500);
+    },
+    held: () => p.waitForFunction(() => !!window.e2eRelease),
+    save: async () => {
+      const editor = p.locator("#view-assignment details", { has: p.locator("#edit-assignment-form") });
+      await editor.evaluate((d) => { d.open = true; });
+      await p.locator('#edit-assignment-form button[type="submit"]').click();
+      await expect(p.getByText("Saved.", { exact: true })).toBeVisible();
+    },
+    names: () => p.locator('#submissions-list strong[id^="sub-name-"]').allTextContents(),
+  };
+}
+
+const bravoAsSeeded = { title: "Bravo task", instructions: "bravo text", totalPoints: 50 };
+
+test("switching: late details of A never replace B's form, and Save leaves B as it was", async ({ browser }) => {
+  const t = await openSwitcher(browser, "details");
+  await t.hold("details", "alpha");
+  await t.tap("Alpha task");
+  await t.held();
+  await t.tap("Bravo task");
+  await expect(t.p.locator("#assignment-view-title")).toHaveText("Bravo task");
+  await t.release();
+  await expect.soft(t.p.locator("#assignment-view-title")).toHaveText("Bravo task");
+  await expect.soft(t.p.locator("#edit-assignment-title")).toHaveValue("Bravo task");
+  await t.save();
+  expect(await readDoc(`assignments/${t.id("bravo")}`)).toMatchObject(bravoAsSeeded);
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: late submissions of A are not listed or remembered under B", async ({ browser }) => {
+  const t = await openSwitcher(browser, "subs");
+  await t.hold("subs", "alpha");
+  await t.tap("Alpha task");
+  await t.held();
+  await t.back();
+  await t.tap("Bravo task");
+  await expect.poll(t.names).toEqual(["BRAVO LEARNER"]);
+  await t.release();
+  expect.soft(await t.names()).toEqual(["BRAVO LEARNER"]);
+  // The filter redraws from what was remembered.
+  await t.p.selectOption("#submission-filter", "pending");
+  await t.p.waitForTimeout(500);
+  expect(await t.names()).toEqual(["BRAVO LEARNER"]);
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: Save while B is still loading writes the form to A, not to B", async ({ browser }) => {
+  const t = await openSwitcher(browser, "gap");
+  await t.tap("Alpha task");
+  await expect.poll(t.names).toEqual(["ALPHA LEARNER"]);
+  await t.hold("details", "bravo");
+  // The bell and the global search call openAssignment() directly like this,
+  // while A's form is still on screen.
+  await t.p.evaluate((bravo) => { window.e2eOpen(bravo); }, t.id("bravo"));
+  await t.held();
+  await t.p.locator("#view-assignment details", { has: t.p.locator("#edit-assignment-form") }).evaluate((d) => { d.open = true; });
+  await t.p.fill("#edit-assignment-title", "Alpha task, edited");
+  await t.save();
+  expect.soft(await readDoc(`assignments/${t.id("bravo")}`)).toMatchObject(bravoAsSeeded);
+  expect(await readDoc(`assignments/${t.id("alpha")}`)).toMatchObject({ title: "Alpha task, edited", instructions: "alpha text", totalPoints: 10 });
+  await t.release();
+  await expect(t.p.locator("#edit-assignment-title")).toHaveValue("Bravo task");
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: a late quiz answer does not put A's quiz builder on B's form", async ({ browser }) => {
+  const t = await openSwitcher(browser, "quiz");
+  await t.hold("quiz", "quiz");
+  await t.tap("Quiz task");
+  await t.held();
+  await t.tap("Bravo task");
+  await expect(t.p.locator("#assignment-view-title")).toHaveText("Bravo task");
+  await t.release();
+  await expect(t.p.locator("#edit-assignment-quiz-builder")).toBeEmpty();
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: late quiz review data of A does not redraw B's list", async ({ browser }) => {
+  const t = await openSwitcher(browser, "review");
+  await t.hold("review", "quiz");
+  await t.tap("Quiz task");
+  await t.held();
+  await t.back();
+  await t.tap("Bravo task");
+  await expect.poll(t.names).toEqual(["BRAVO LEARNER"]);
+  await t.release();
+  expect(await t.names()).toEqual(["BRAVO LEARNER"]);
+  await expect(t.p.locator("#submissions-list")).not.toContainText("time limit");
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});
+
+test("switching: editing one assignment and saving stores and shows the change", async ({ browser }) => {
+  const t = await openSwitcher(browser, "normal");
+  await t.tap("Alpha task");
+  await expect.poll(t.names).toEqual(["ALPHA LEARNER"]);
+  await t.p.locator("#view-assignment details", { has: t.p.locator("#edit-assignment-form") }).evaluate((d) => { d.open = true; });
+  await t.p.fill("#edit-assignment-title", "Alpha task, revised");
+  await t.p.fill("#edit-assignment-total-points", "20");
+  await t.save();
+  await expect(t.p.locator("#assignment-view-title")).toHaveText("Alpha task, revised");
+  await expect(t.p.locator("#edit-assignment-total-points")).toHaveValue("20");
+  expect(await readDoc(`assignments/${t.id("alpha")}`)).toMatchObject({ title: "Alpha task, revised", instructions: "alpha text", totalPoints: 20 });
+  expect(t.errors).toEqual([]);
+  await t.ctx.close();
+});

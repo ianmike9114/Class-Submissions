@@ -53,6 +53,14 @@ when needed. Read before editing this area; add new notes for this area here.
   re-render from memory with the saved submission patched in, and the bell
   updates locally (`resolvedLocally`) instead of re-reading the class + all
   notifications (~200 reads per score before). The Refresh button clears all.
+- **A late answer never lands on another assignment.** `openAssignment()` and
+  `loadSubmissions()` note the id they started with and stop if
+  `state.assignmentId` has changed by the time the database answers, so nothing
+  is drawn, or kept in `subsMemo`, under the wrong assignment. The edit form
+  also carries its own `data-assignment-id` / `data-section-id` (set when the
+  form is filled) and Save uses those, not `state`: while the next assignment
+  is still loading, the previous one's form is still on screen. Any new await in
+  these two functions needs the same check. `openSubject()` is not covered.
 - **Student own-submissions cache + `enrollment.subsVersion` marker.**
   `js/student.js` caches each section's own submissions (`lms.subCache.<uid>`,
   1h TTL, photo-heavy sections dropped by `fitToBudget()`) and refetches a
