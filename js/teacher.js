@@ -1366,15 +1366,15 @@ document.addEventListener("click", (e) => {
 
 async function goToAssignment(subjectId, sectionId, assignmentId) {
   closeNotifDropdown();
-  await openSubject(subjectId);
-  await openSection(sectionId);
+  if ((await openSubject(subjectId)).stale) return;
+  if ((await openSection(sectionId)).stale) return;
   await openAssignment(assignmentId);
 }
 
 async function goToLeaveRequests(subjectId, sectionId) {
   closeNotifDropdown();
-  await openSubject(subjectId);
-  await openSection(sectionId);
+  if ((await openSubject(subjectId)).stale) return;
+  if ((await openSection(sectionId)).stale) return;
   await openEnrolled(sectionId);
   // Land on the first flagged student, not the top of a long roster.
   el("view-enrolled")?.querySelector("[data-decline-leave]")?.closest("tr")
@@ -1396,7 +1396,7 @@ async function goToPendingFromBadge(target) {
     ({ sectionId, assignmentId } = hit);
   }
   el("submission-filter").value = "pending";
-  if (state.subjectId === subjectId && state.sectionId === sectionId) {
+  if (state.subjectId === subjectId && state.sectionId === sectionId && drawnSectionId === sectionId) {
     await openAssignment(assignmentId);
   } else {
     await goToAssignment(subjectId, sectionId, assignmentId);
@@ -1429,8 +1429,8 @@ document.addEventListener("click", (e) => {
 // the way to Enrolled Students rather than requiring a separate dismiss.
 async function goToNewJoins(subjectId, sectionId, enrollmentIds) {
   closeNotifDropdown();
-  await openSubject(subjectId);
-  await openSection(sectionId);
+  if ((await openSubject(subjectId)).stale) return;
+  if ((await openSection(sectionId)).stale) return;
   await openEnrolled(sectionId);
   await Promise.all(enrollmentIds.map((id) => updateDoc(doc(db, "enrollments", id), { seen: true })));
   refreshNotifications();
@@ -2037,7 +2037,7 @@ async function searchGlobally() {
     b.addEventListener("click", async () => {
       const [subjectId, sectionId] = b.dataset.jumpSection.split("|");
       if (!subjectId) { alert("Can't open this - its subject was deleted."); return; }
-      await openSubject(subjectId);
+      if ((await openSubject(subjectId)).stale) return;
       await openSection(sectionId);
     }));
 
@@ -2052,8 +2052,8 @@ async function searchGlobally() {
     b.addEventListener("click", async () => {
       const [subjectId, sectionId, assignmentId] = b.dataset.jumpStudent.split("|");
       if (!subjectId || !sectionId) { alert("Can't open this - its section or subject was deleted."); return; }
-      await openSubject(subjectId);
-      await openSection(sectionId);
+      if ((await openSubject(subjectId)).stale) return;
+      if ((await openSection(sectionId)).stale) return;
       highlightStudentName = queryText;
       await openAssignment(assignmentId);
     }));
@@ -2067,11 +2067,22 @@ el("global-student-search").addEventListener("input", () => {
 });
 
 // ---------- sections ----------
+// Bumped by every view switch and every open below. An open that finds it moved
+// on after a database read stops: the teacher has gone somewhere else.
+let navSeq = 0;
+// What a chain of opens (subject, section, assignment) gets back to stop on.
+const superseded = () => ({ stale: true, done: Promise.resolve() });
+// The section and the assignment whose contents are on screen.
+let drawnSectionId = null;
+let drawnSubsId = null;
+
 async function openSubject(subjectId) {
+  const seq = ++navSeq;
   state.subjectId = subjectId;
   state.sectionId = null;
   state.assignmentId = null;
   const subject = (await getDoc(doc(db, "subjects", subjectId))).data();
+  if (seq !== navSeq) return superseded();
   state.subjectName = subject.name;
   state.subjectOwnerName = subject.ownerName || "—";
   state.subjectTerm = subject.term || "";
@@ -2622,11 +2633,12 @@ const plannerPost = (id, a) => ({
 });
 
 async function openSection(sectionId) {
+  const seq = ++navSeq;
   state.sectionId = sectionId;
   state.assignmentId = null;
   const section = await loadSection(sectionId);
-  // Another class was opened while this one was loading.
-  if (state.sectionId !== sectionId) return { done: Promise.resolve() };
+  if (seq !== navSeq) return superseded();
+  drawnSectionId = sectionId;
   el("section-view-name").textContent = section.sectionName;
   // Kept on state so loadAssignments() can build a shareable announcement
   // (title + class + due + join link) without re-fetching the section.
@@ -3359,8 +3371,10 @@ async function loadAssignments() {
   // (they need the all-pending-submissions read, which can be slow); only the
   // assignments query gates the first paint.
   const snap = await getDocs(q);
+  // Another class was opened meanwhile: its own list is the one to show.
+  if (state.sectionId !== sectionId) return;
   const assignmentsLoadId = ++assignmentsRenderSeq;
-  if (state.sectionId === sectionId) setSectionPosts(sectionId, snap.docs.map((d) => plannerPost(d.id, d.data())));
+  setSectionPosts(sectionId, snap.docs.map((d) => plannerPost(d.id, d.data())));
   backfillAssignmentVersions(state.sectionId, snap.docs.map((d) => d.id)); // not awaited - background, once per section
   // Materials aren't graded activities - keep them out of the Written/
   // Performance points overview.
@@ -4136,10 +4150,14 @@ function renderAssignmentContext(a) {
 }
 
 async function openAssignment(assignmentId) {
+  navSeq++;
+  // Taken now, so it can't carry over to whatever is opened next.
+  const highlight = highlightStudentName;
+  highlightStudentName = "";
   state.assignmentId = assignmentId;
   const data = (await getDoc(doc(db, "assignments", assignmentId))).data();
-  // Another assignment was opened while this one was loading: leave it alone.
-  if (state.assignmentId !== assignmentId) return { done: Promise.resolve() };
+  // The teacher left, or opened another one, while this was loading.
+  if (state.assignmentId !== assignmentId) return superseded();
   const isMaterial = data.type === "material";
   el("assignment-view-title").textContent = data.title;
   el("edit-assignment-title").value = data.title || "";
@@ -4177,7 +4195,7 @@ async function openAssignment(assignmentId) {
         .then((snap) => snap.data().count > 0).catch(() => true),
       quizQuestions(assignmentId, data).catch((err) => { console.error(err); return null; }),
     ]);
-    if (state.assignmentId !== assignmentId) return { done: Promise.resolve() };
+    if (state.assignmentId !== assignmentId) return superseded();
     const answers = keySnap?.exists() ? keySnap.data().answers : {};
     // No builder when the questions can't be read, so Save can't overwrite them.
     if (!questions) alert("Couldn't load this quiz's questions. Press Refresh before editing it.");
@@ -4205,11 +4223,20 @@ async function openAssignment(assignmentId) {
     el("images-gallery").innerHTML = "";
     el("submission-filter").classList.add("hidden");
     el("submission-filter-label").classList.add("hidden");
+    drawnSubsId = null;
     el("submissions-list").innerHTML = '<p class="muted">This is a material — students read it, there is nothing to grade.</p>';
   } else {
     el("submission-filter").classList.remove("hidden");
     el("submission-filter-label").classList.remove("hidden");
-    return { done: loadSubmissions() };
+    // Another assignment's cards, totals and photos (and their buttons) must
+    // not sit under this title while its own submissions load.
+    if (drawnSubsId !== assignmentId) {
+      drawnSubsId = null;
+      el("scores-summary").innerHTML = "";
+      el("images-gallery").innerHTML = "";
+      el("submissions-list").innerHTML = '<p class="muted">Loading submissions…</p>';
+    }
+    return { done: loadSubmissions({ highlight }) };
   }
 }
 
@@ -4262,13 +4289,9 @@ el("edit-assignment-form").addEventListener("submit", async (e) => {
   if (!done) return;
   toast("Saved.");
   if (state.assignmentId === assignmentId) await openAssignment(assignmentId);
-  // Back does not reload the class list, so the planner is told here.
-  const cached = state.sectionPosts?.posts.find((p) => p.id === assignmentId);
-  if (cached) {
-    Object.assign(cached, { title: payload.title, lesson: payload.lesson, dueDate: payload.dueDate ?? cached.dueDate });
-    if (planDayChanged) cached.planDay = planDay;
-    planner?.setPosts(state.sectionPosts.posts);
-  }
+  // Back shows the class list as it was drawn, so it is loaded again here. That
+  // also gives the planner the new title, lesson and dates.
+  if (state.sectionId === sectionId) loadAssignments().catch(console.error);
 });
 
 function renderScoresSummary(submissions, totalPoints) {
@@ -4957,9 +4980,10 @@ let highlightStudentName = "";
 let subsMemo = null; // { assignmentId, docs, aDoc, quizRaw }
 async function loadSubmissions(opts = {}) {
   const assignmentId = state.assignmentId;
+  // A save or publish that finishes after the teacher left has nothing to draw.
+  if (!assignmentId) return;
   const filter = el("submission-filter").value;
-  const highlight = highlightStudentName;
-  highlightStudentName = "";
+  const highlight = opts.highlight || "";
   let memo = subsMemo;
   if (!(opts.reuse && memo && memo.assignmentId === assignmentId)) {
     const q = ownerScopedQuery("submissions", where("assignmentId", "==", assignmentId));
@@ -4977,6 +5001,7 @@ async function loadSubmissions(opts = {}) {
   // Waited for before anything is drawn, so the screen is updated in one go.
   const quiz = isQuiz ? await loadQuizReviewData(assignmentId, a, ownedDocs, memo) : null;
   if (state.assignmentId !== assignmentId) return;
+  drawnSubsId = assignmentId;
   renderScoresSummary(ownedDocs.map((d) => d.data()), aDoc.data()?.totalPoints);
   renderImagesGallery(ownedDocs.map((d) => ({ ...d.data(), id: d.id })), aDoc.data()?.title || "submissions", {
     assignmentId,
@@ -5845,8 +5870,8 @@ async function openQuizzes() {
       </div>`).join("");
     host.querySelectorAll("[data-quiz-open]").forEach((b) =>
       b.addEventListener("click", async () => {
-        await openSubject(b.dataset.subject);
-        await openSection(b.dataset.section);
+        if ((await openSubject(b.dataset.subject)).stale) return;
+        if ((await openSection(b.dataset.section)).stale) return;
         await openAssignment(b.dataset.quizOpen);
       }));
     // Same typed-name guard + cascade as the section list's Delete (answers,
@@ -5881,8 +5906,8 @@ el("quiz-new-go").addEventListener("click", async () => {
   const sectionId = el("quiz-new-section").value;
   if (!sectionId) return;
   const sec = (await getDoc(doc(db, "sections", sectionId))).data();
-  await openSubject(sec.subjectId);
-  await openSection(sectionId);
+  if ((await openSubject(sec.subjectId)).stale) return;
+  if ((await openSection(sectionId)).stale) return;
   const createCard = el("create-type-choice").closest("details");
   if (createCard) createCard.open = true;
   resetCreateType();
@@ -6323,6 +6348,9 @@ function show(viewId) {
       && !el("view-section").classList.contains("hidden")
       && document.querySelector(".scores-matrix input.dirty")
       && !confirm("You have exam scores that aren't saved yet. Leave without saving?")) return;
+  navSeq++;
+  // Elsewhere no assignment is open, so one still loading must not come back.
+  if (viewId !== "view-assignment") state.assignmentId = null;
   // settings-panel is included so opening Settings/Student Lists/Overview
   // REPLACES the current view instead of stacking on top of it - every nav
   // destination is now a mutually-exclusive tab.
@@ -6396,7 +6424,9 @@ async function replayView(saved, track) {
     await loadSubjects();
     return;
   }
-  track(await openSubject(saved.subjectId));
+  const subjectOpened = await openSubject(saved.subjectId);
+  if (subjectOpened.stale) return;
+  track(subjectOpened);
   if (saved.view === "view-subject") return;
 
   if (saved.view === "view-enrolled" && saved.enrolledBackView === "view-subject") {
@@ -6405,7 +6435,9 @@ async function replayView(saved, track) {
   }
 
   if (!saved.sectionId) return; // already showing view-subject from openSubject above
-  track(await openSection(saved.sectionId));
+  const sectionOpened = await openSection(saved.sectionId);
+  if (sectionOpened.stale) return;
+  track(sectionOpened);
   if (saved.view === "view-section") return;
   if (saved.view === "view-records") { track(await openRecords()); return; }
   if (saved.view === "view-enrolled") { await openEnrolled(saved.sectionId); return; }
