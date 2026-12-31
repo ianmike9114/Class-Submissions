@@ -42,7 +42,14 @@ when needed. Read before editing this area; add new notes for this area here.
   `servedQuestions(questions, drawCount, studentUID + assignmentId)` (bank up to
   `QUIZ_MAX_BANK` 60, per-student max still 20, `totalPoints = drawCount`). The
   submission records `quizServed` (ids shown); teacher scoring (`servedFor()`)
-  uses it, or rebuilds from the seed for older submissions. AI drafting can
+  uses it, or rebuilds from the seed for older submissions. **Longer list than
+  the draw:** the rules do not cap `quizServed` and a student who has started can
+  read the whole bank, so a hand-made request can list more than `drawCount`.
+  `quizResultHtml()` then flags the submission and leaves the score box empty.
+  It is not refused or cut to size, because lowering `drawCount` (or switching to
+  a bank draw) after a student started gives the same list, and their answers
+  must stay. Not checked: a list of the right length with hand-picked items (it
+  cannot be told apart from a real draw once the bank has been edited). AI drafting can
   append to the bank (passes existing prompts as `avoid`). `runQuiz` also shows
   a drifting `.quiz-mover` badge (name · email · live clock).
   **Balanced choice lengths** (students guess the longest choice): `js/quiz.js`'s
