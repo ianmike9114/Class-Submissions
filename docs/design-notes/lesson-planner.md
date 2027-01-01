@@ -99,3 +99,8 @@ the rules from run 2a already cover `checkAll`, `undoPublish` and `agentReviews`
 - **Limits:** 300 learners a check; a Google Doc edited after the check without resubmitting is not noticed
   (only the link is stored); PDF reading by the locked-down run is not tested.
 - **Switch it off:** remove the button (`#planner-check`). Nothing else depends on it.
+
+- **Module writer.** With Groq or Gemini keys in the laptop's `helper-settings.json` (`moduleWriter`), a
+  **module** is written by the module app's own generator; the topic, competency and note go to Groq or
+  Google, and there is no fall back to Claude when it fails. Written work, performance tasks, Check all and the
+  day split stay on Claude. The app needs a Groq key; Gemini is its backup.

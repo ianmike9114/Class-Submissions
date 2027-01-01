@@ -13,12 +13,12 @@ import { convertToPdf, fill, loadLayout, normalizeDriveLink } from "../lms-agent
 import { postMaterial } from "../lms-agent/post-material.mjs";
 import { loadApp, makeFiles, renderFiles } from "./make-item.mjs";
 import { runClaude } from "./claude.mjs";
-import { loadSettings } from "./settings.mjs";
+import { loadSettings, loadWriter } from "./settings.mjs";
 
 const run = promisify(execFile);
 const defaults = () => ({
   run: runClaude, render: renderFiles, exec: run, convert: convertToPdf, layout: loadLayout(),
-  app: loadApp(), settings: loadSettings,
+  app: loadApp(), settings: loadSettings, writer: loadWriter,
 });
 
 const KINDS = {
@@ -73,7 +73,7 @@ export function makeItem(over = {}) {
     const section = (await db.collection("sections").doc(job.sectionId).get()).data();
     const cfg = use.settings(job.sectionId);
     if (!(await hasRclone(use.exec))) return { needs: "noRclone" };
-    const made = await makeFiles(job, { dir, at }, { run: use.run, render: use.render, app: use.app, cfg, plan });
+    const made = await makeFiles(job, { dir, at }, { run: use.run, render: use.render, app: use.app, cfg, plan, writer: use.writer() });
     if (made.needs) return made;
     const { day, data, key, points } = made;
     const { kind, dueDate } = job.params;

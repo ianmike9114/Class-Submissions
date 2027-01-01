@@ -108,7 +108,7 @@ export function itemDialog({ day, ownerEmail, sectionId, openDialog }) {
       <label for="planner-item-points">Points (0 posts a module as reading only)</label><input type="number" id="planner-item-points" min="0" max="1000" value="50" />
       <label for="planner-item-due">Due date (optional)</label><input type="date" id="planner-item-due" />
       <label for="planner-item-note">Note for this one (optional)</label><textarea id="planner-item-note" maxlength="500"></textarea>
-      <p class="muted">The topic and this note are sent to Claude through your laptop. Nothing is posted until you press Send.</p>
+      <p class="muted">The topic and this note are sent through your laptop to Claude, or for a module to Groq or Gemini if you set that up. Nothing is posted until you press Send.</p>
       <div class="planner-actions"><button type="button" class="planner-btn" id="planner-item-create">Create</button></div>`;
     const kind = body.querySelector("#planner-item-kind");
     kind.onchange = () => { body.querySelector("#planner-item-task").hidden = kind.value !== "performance"; };

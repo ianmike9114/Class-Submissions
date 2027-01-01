@@ -1,6 +1,7 @@
 // "Create": Claude writes the content as JSON only, under the module app's own
 // rules; this file checks it and has the app's builders make the .docx files.
 // Claude's text is data here. It is saved as content.json and never run.
+import { writeWithApp } from "./app-writer.mjs";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
@@ -157,7 +158,7 @@ async function docxText(file) {
 
 // Content, checks and files for one day card. Returns {needs} or everything the
 // preview is built from.
-export async function makeFiles(job, { dir, at = () => {} }, { run = runClaude, render = renderFiles, app, cfg, plan }) {
+export async function makeFiles(job, { dir, at = () => {} }, { run = runClaude, render = renderFiles, app, cfg, plan, writer = null }) {
   const day = (plan?.days || []).find((d) => d.id === job.dayId);
   if (!day) return { needs: "noDay" };
   if (!cfg) return { needs: "noClass" };
@@ -170,7 +171,14 @@ export async function makeFiles(job, { dir, at = () => {} }, { run = runClaude, 
   let data = existsSync(saved) ? JSON.parse(readFileSync(saved, "utf8")) : null;
   let errors = data ? problems(data, kind, app) : [];
   // A bad answer is tried once more; a limit or a time-out is not.
-  for (let attempt = 0; attempt < 2 && (!data || errors.length); attempt++) {
+  const useApp = kind === "module" && writer; // written work and tasks stay with Claude
+  if (useApp && (!data || errors.length)) {
+    const reply = await writeWithApp(app, writer, { day, cfg, plan, note: job.params.note });
+    if (!reply.ok) return { needs: reply.kind };
+    data = reply.data;
+    errors = problems(data, kind, app);
+  }
+  for (let attempt = 0; !useApp && attempt < 2 && (!data || errors.length); attempt++) {
     const reply = await run({ prompt: buildItemPrompt(job.params, day, cfg, plan, app, errors), schema: schemaFor(kind), cwd: dir, timeoutMs: run15 });
     if (!reply.ok && reply.kind !== "bad") return { needs: reply.kind };
     data = reply.ok ? reply.data : null;

@@ -39,3 +39,13 @@ export function loadSettings(sectionId, {
     chatUrl: chatLink(section.chatUrl || known.threadUrl),
   };
 }
+
+// Keys for the module app's own generator. Without them, or with
+// "use": "claude", modules are written by Claude. Never log what this returns.
+export function loadWriter({ dir = process.env.LMS_PRIVATE_DIR } = {}) {
+  const writer = (dir ? read(join(dir, "helper-settings.json")) : null)?.moduleWriter;
+  if (!writer || writer.use === "claude") return null;
+  const groqApiKeys = [].concat(writer.groqApiKeys || []).map((k) => String(k).trim()).filter(Boolean);
+  const geminiApiKey = String(writer.geminiApiKey || "").trim();
+  return groqApiKeys.length || geminiApiKey ? { groqApiKeys, geminiApiKey } : null;
+}
