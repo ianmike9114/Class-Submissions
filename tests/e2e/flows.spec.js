@@ -1779,3 +1779,48 @@ test("switching: Back after editing a title shows the new title in the class lis
   expect(t.errors).toEqual([]);
   await t.ctx.close();
 });
+
+test("only a super admin sees the AI tools; a co-teacher does not", async ({ browser }) => {
+  const OWNER = "ai.owner@test.com";
+  const CO = "ai.coteacher@test.com";
+  await seedTeacher(CO);
+  await seedDocs({
+    "subjects/ai-sub": { name: "AI Gate", gradeLevel: "Grade 12", schoolYear: "2026-2027", ownerEmail: CO },
+    "sections/ai-sec": { name: "Gate", subjectId: "ai-sub", ownerEmail: CO, joinCode: "AIGATE" },
+  });
+
+  // A key saved in this browser must survive a co-teacher saving Settings.
+  const co = await openAsAdmin(browser, CO, "Co Teacher", { owner: OWNER });
+  await co.p.waitForURL(/teacher\.html/);
+  await co.p.evaluate(() => localStorage.clear());
+  await expect(co.p.locator("#role-badge")).toHaveText("Teacher");
+  await expect(co.p.locator("#toggle-code-gen")).toBeHidden();
+  await co.p.locator("#toggle-settings").click();
+  await expect(co.p.locator("#emailjs-service-id")).toBeVisible();
+  await expect(co.p.locator("#gemini-settings-section")).toBeHidden();
+
+  // A saved navigation state must not reopen the hidden page.
+  await co.p.evaluate(() => sessionStorage.setItem("teacherNavState", JSON.stringify({ view: "view-code-gen" })));
+  await co.p.reload();
+  await expect(co.p.locator("#view-subjects")).toBeVisible();
+  await expect(co.p.locator("#view-code-gen")).toBeHidden();
+
+  await co.p.locator("#toggle-quizzes").click();
+  await expect(co.p.locator("#view-quizzes")).not.toContainText("with AI");
+  await co.p.selectOption("#quiz-new-section", "ai-sec");
+  await co.p.locator("#quiz-new-go").click();
+  await expect(co.p.locator(".quiz-builder")).toBeVisible();
+  await expect(co.p.locator(".qb-ai")).toBeHidden();
+  expect(co.errors, co.errors.join(" | ")).toEqual([]);
+  await co.ctx.close();
+
+  const own = await openAsAdmin(browser, OWNER, "Owner", { owner: OWNER });
+  await own.p.waitForURL(/teacher\.html/);
+  await expect(own.p.locator("#toggle-code-gen")).toBeVisible();
+  await own.p.locator("#toggle-settings").click();
+  await expect(own.p.locator("#groq-key")).toBeVisible();
+  await own.p.locator("#toggle-quizzes").click();
+  await expect(own.p.locator("#view-quizzes")).toContainText("with AI");
+  expect(own.errors, own.errors.join(" | ")).toEqual([]);
+  await own.ctx.close();
+});

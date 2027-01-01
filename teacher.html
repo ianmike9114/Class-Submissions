@@ -46,7 +46,7 @@
         <button class="hidden" id="go-overview" title="See every teacher and student (admin)">&#9638; Overview</button>
         <button id="toggle-master-lists">Student Lists</button>
         <button id="toggle-quizzes">&#128221; Quizzes</button>
-        <button id="toggle-code-gen">&#128187; Code Examples</button>
+        <button id="toggle-code-gen" class="hidden">&#128187; Code Examples</button>
         <button id="toggle-settings">&#9881; Settings</button>
       </nav>
       <div class="sidebar-foot">
@@ -162,7 +162,7 @@
       <h2>&#128221; Quizzes</h2>
       <div class="card">
         <strong>New quiz</strong>
-        <p class="muted" style="margin-top:0.25rem;">Pick the class, then draft the questions with AI or type them yourself.</p>
+        <p class="muted" id="quiz-new-hint" style="margin-top:0.25rem;">Pick the class, then type the questions.</p>
         <div class="quiz-new-row">
           <select id="quiz-new-section" aria-label="Class for the new quiz"></select>
           <button type="button" id="quiz-new-go">+ New quiz</button>
@@ -617,7 +617,7 @@
     import { initErrorReport } from "./js/error-report.js?v=4";
     initErrorReport({ page: "teacher", role: "teacher" });
   </script>
-  <script type="module" src="js/teacher.js?v=152"></script>
+  <script type="module" src="js/teacher.js?v=153"></script>
 
   <!-- PWA: register the service worker (see sw.js). Failure swallowed. -->
   <script>
