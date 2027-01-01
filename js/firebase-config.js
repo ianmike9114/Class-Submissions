@@ -27,7 +27,6 @@ const firebaseConfig = {
 export const ADMIN_EMAIL = "galutira.ianjoseph.f@gmail.com";
 export const SUPER_ADMINS = [
   ADMIN_EMAIL,
-  "ckraigpc@gmail.com",
 ];
 // Role gate: is this signed-in email a super admin? Case-insensitive, since
 // Google tokens can vary casing. Use this for every "is admin" check in the

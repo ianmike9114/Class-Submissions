@@ -8,7 +8,7 @@ Spec: `docs/spec.md`. Prototype: `lesson-planner-prototype/`. Files: `js/planner
 
 `isPlannerView()` in `js/teacher.js`: signed in as `ADMIN_EMAIL`, viewing their own classes, on a class they own.
 Everyone else never downloads `planner-ui.js` and never reads `lessonPlans`. The rules use the owner's own email,
-not `isSuperAdmin()`, because there are two super admins.
+not `isSuperAdmin()`, so any other super admin gets no access.
 
 ## Data
 

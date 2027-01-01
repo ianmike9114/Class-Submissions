@@ -72,11 +72,21 @@ const enrolled = (uid, sectionId = "secA", extra = {}) =>
 const phDate = (daysFromNow) =>
   new Date(Date.now() + 8 * 3600e3 + daysFromNow * 86400e3).toISOString().slice(0, 10);
 
+// A made-up second super admin, added only to the emulator's copy of the rules,
+// so "a super admin who is not the planner owner" stays covered.
+const MADE_UP_SUPER = "second.super@example.com";
+function testRules() {
+  const rules = readFileSync(resolve(ROOT, "firestore.rules"), "utf8");
+  const next = rules.replace("request.auth.token.email in [", `request.auth.token.email in ["${MADE_UP_SUPER}", `);
+  if (next === rules) throw new Error("test rules: super admin list not found");
+  return next;
+}
+
 beforeAll(async () => {
   testEnv = await initializeTestEnvironment({
     projectId: "demo-lms-rules",
     firestore: {
-      rules: readFileSync(resolve(ROOT, "firestore.rules"), "utf8"),
+      rules: testRules(),
       host: "127.0.0.1",
       port: 8080,
     },
@@ -1328,9 +1338,8 @@ describe.each([
 
 // ---------- Lesson Planner (runs 2a to 4): the site owner only ----------
 describe("lesson planner collections", () => {
-  // The second entry of isSuperAdmin()'s list: a super admin who is not the owner.
-  const OTHER_SUPER = readFileSync(resolve(ROOT, "firestore.rules"), "utf8")
-    .match(/request\.auth\.token\.email in \[\s*"[^"]+",\s*"([^"]+)"/)[1];
+  // A second entry in isSuperAdmin()'s list: a super admin who is not the owner.
+  const OTHER_SUPER = MADE_UP_SUPER;
   const JOB = "AbCdEfGhIjKlMnOpQrSt";
   const DONE_CHECK = "DoneCheckJob12345678";
   const owner = () => ctxFor("uidOwner", SUPER_ADMIN);
