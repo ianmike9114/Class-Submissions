@@ -2610,7 +2610,7 @@ async function openPlanner(sectionId) {
   card.classList.remove("hidden");
   card.innerHTML = '<p class="muted">Loading the lesson plan…</p>';
   try {
-    const { mountPlanner } = await import("./planner-ui.js?v=7");
+    const { mountPlanner } = await import("./planner-ui.js?v=8");
     if (state.sectionId !== sectionId || planner) return;
     planner = mountPlanner(card, {
       ownerEmail: ADMIN_EMAIL, sectionId, term: state.subjectTerm, schoolYear: state.subjectYear,

@@ -15,6 +15,9 @@ The page works without it: it says "Laptop offline", and typed rows keep working
    (for the PDF), `LMS_MODULE_APP` set to the ModuleGenerator app folder after `npm ci` in it, and
    `LMS_PRIVATE_DIR/helper-settings.json` (copy `helper-settings.example.json`). Group chat links go only in
    that file, never in the repository.
+   To have modules written by the module app's own generator (free Groq and Gemini keys) instead of Claude,
+   put the keys under `moduleWriter` in that same file. Leave them empty, or add `"use": "claude"`, to use Claude.
+   Written work, performance tasks, Check all and the day split always use Claude.
 4. `npm run helper` to try it. Stop it with Ctrl+C.
 5. To start it at sign-in: `powershell -ExecutionPolicy Bypass -File tools\lms-helper\helper-schedule.ps1`.
 

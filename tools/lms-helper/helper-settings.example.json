@@ -1,4 +1,8 @@
 {
+  "moduleWriter": {
+    "groqApiKeys": [""],
+    "geminiApiKey": ""
+  },
   "header": {
     "region": "REGION NAME",
     "division": "SCHOOLS DIVISION NAME",
