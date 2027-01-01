@@ -74,3 +74,5 @@ when needed. Read before editing this area; add new notes for this area here.
   `|| !exists(...)` clause from the `submissions` create rule once stale pages are gone (about
   2–3 weeks after deploy). `js/student.js` `createSubmission()` retries a refused create as the
   allowed in-place update when a pending/returned doc already exists.
+
+- **AI tools are super-admin only on the page** (2027-01-01): Code Examples, the quiz builder's AI drafting box and the Groq/Gemini key boxes are hidden from granted teachers (`canUseAi()` in `js/teacher.js`). Typing quiz questions still works. This only tidies the page: the calls go straight from the browser with the key saved in that browser, so it is not a security lock. The Lesson Planner and Check all are locked separately by `firestore.rules`.

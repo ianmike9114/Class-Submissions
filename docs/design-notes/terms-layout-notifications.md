@@ -59,7 +59,7 @@ when needed. Read before editing this area; add new notes for this area here.
   class; missing or `false` means the old order. The checkbox "Sort by week and
   day automatically" (Topics card) shows only when the signed-in account is
   `ADMIN_EMAIL` **and** `viewAsEmail` is that same account: not to granted
-  teachers, the second super admin, or while viewing another teacher. To turn it
+  teachers, any other super admin, or while viewing another teacher. To turn it
   off, untick it; it writes only `autoOrder`, so no post or topic changes.
   `js/topic-order.js` reads "Week N Day M" from topic names (weeks, then days;
   names without a week after them; "General" last). Teacher page: topics and
