@@ -91,6 +91,13 @@ export function servedQuestions(questions, drawCount, seed) {
   return Number.isInteger(n) && n > 0 && n < order.length ? order.slice(0, n) : order;
 }
 
+// The items a submission recorded as served (submission.quizServed), each once:
+// a repeated id must not be scored twice. Ids no longer in the quiz are dropped.
+export function recordedQuestions(questions, ids) {
+  const byId = new Map((questions || []).map((q) => [q.id, q]));
+  return [...new Set(ids || [])].map((id) => byId.get(id)).filter(Boolean);
+}
+
 // Lenient Identification matching: case, accents, spaces and punctuation
 // don't matter ("Photo-synthesis " == "photosynthesis").
 export function normalizeAnswer(s) {

@@ -101,6 +101,12 @@ when needed. Read before editing this area; add new notes for this area here.
   iPhone/desktop keep the PWA path.
   `gemini.js`/`quiz.js` imports carry their own `?v=` (bump when changed —
   `scripts/bump-version.mjs` doesn't cover sub-modules).
+- **Start records and served items (rules).** `quizAttempts` can be created only for an assignment
+  whose `allowedFileTypes` is `quiz`, and only that type lets a submission skip the deadline (quiz
+  fields on any other assignment do not). `quizServed` must be a list with no repeats;
+  `recordedQuestions()` (`js/quiz.js`) also counts each id once, for submissions saved earlier.
+  **Known limit:** the rules do not cap how many different items `quizServed` lists, so a
+  hand-made request from a question-bank quiz could list more than `drawCount`.
 - **Quiz from a lesson file (PDF / .pptx).** The quiz builder's AI section takes
   a lesson file; `js/lesson-text.js`'s `extractLessonText()` reads its text in
   the teacher's browser (pdf.js lazy-loaded from jsdelivr; .pptx via the shared

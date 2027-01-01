@@ -17,6 +17,10 @@ when needed. Read before editing this area; add new notes for this area here.
 - **Enrollment create:** id `sectionId_uid`, real section owner, status `pending` unless the
   teacher invited that exact email (`invites/{sectionId}_{email}` exists). Students cannot
   self-approve and cannot stamp another teacher's email.
+- **Invite create:** a teacher invites only into a section they own; the id must be exactly
+  `{sectionId}_{studentEmail}` from the data, with no `_` in the section id (enrollment create looks
+  the invite up by id alone). Super admins are not restricted. Invites already saved are not
+  re-checked.
 - **Record ids:** the real document id always wins over stored data (pages build records as
   `{ ...d.data(), id: d.id }`; test `tests/unit/document-id.test.js`), and the enrollment and
   quiz-attempt create rules refuse an `id` field.
