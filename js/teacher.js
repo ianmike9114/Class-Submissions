@@ -42,6 +42,9 @@ const AI_CHECK_ENABLED = false;
 // EITHER feature is enabled.
 const CODE_GEN_ENABLED = true;
 const GEMINI_KEY_NEEDED = AI_CHECK_ENABLED || CODE_GEN_ENABLED;
+// AI tools (Code Examples, quiz drafting, the API key boxes) are for super
+// admins only. This tidies the page; it is not a security lock.
+const canUseAi = () => !!currentUser && isSuperAdmin(currentUser.email);
 
 const state = { subjectId: null, sectionId: null, assignmentId: null, subjectName: null, subjectOwnerName: null, viewAsEmail: null, topics: [], autoOrder: false };
 let currentUser = null;
@@ -2610,7 +2613,7 @@ async function openPlanner(sectionId) {
   card.classList.remove("hidden");
   card.innerHTML = '<p class="muted">Loading the lesson plan…</p>';
   try {
-    const { mountPlanner } = await import("./planner-ui.js?v=7");
+    const { mountPlanner } = await import("./planner-ui.js?v=8");
     if (state.sectionId !== sectionId || planner) return;
     planner = mountPlanner(card, {
       ownerEmail: ADMIN_EMAIL, sectionId, term: state.subjectTerm, schoolYear: state.subjectYear,
@@ -3584,7 +3587,7 @@ function mountQuizBuilder(hostId, { items = [], secondsPerItem = 60, topic = "",
       </div>
       <label class="qb-check"><input type="checkbox" class="qb-require-app" ${b.requireApp ? "checked" : ""} /> Android students must use the Class Submissions app (blocks screenshots during the quiz)</label>
       <p class="muted qb-draw-hint">Question bank: write more items than each student gets - everyone receives a different random set, so a shared screenshot only covers part of the quiz.</p>
-      <details class="qb-ai" ${b.items.length ? "" : "open"}>
+      <details class="qb-ai ${canUseAi() ? "" : "hidden"}" ${b.items.length ? "" : "open"}>
         <summary><strong>&#10024; Draft questions with AI</strong></summary>
         <label>&#128196; Make the quiz from my lesson file (PDF or PowerPoint .pptx) - optional</label>
         <div class="qb-file-row">
@@ -6351,6 +6354,7 @@ function show(viewId) {
   // settings-panel is included so opening Settings/Student Lists/Overview
   // REPLACES the current view instead of stacking on top of it - every nav
   // destination is now a mutually-exclusive tab.
+  if (viewId === "view-code-gen" && !canUseAi()) viewId = "view-subjects";
   ["view-overview", "view-subjects", "view-subject", "view-enrolled", "view-section", "view-assignment", "view-records", "view-master-lists", "view-code-gen", "view-quizzes", "settings-panel"].forEach((v) => {
     el(v).classList.toggle("hidden", v !== viewId);
   });
@@ -6901,9 +6905,12 @@ guardPage("teacher").then(async (user) => {
   if (GEMINI_KEY_NEEDED) {
     el("groq-key").value = getGroqKey();
     el("gemini-key").value = getGeminiKey();
-    el("gemini-settings-section").classList.remove("hidden");
+    el("gemini-settings-section").classList.toggle("hidden", !isAdmin);
   }
-  if (!CODE_GEN_ENABLED) el("toggle-code-gen").classList.add("hidden");
+  el("toggle-code-gen").classList.toggle("hidden", !(CODE_GEN_ENABLED && isAdmin));
+  el("quiz-new-hint").textContent = isAdmin
+    ? "Pick the class, then draft the questions with AI or type them yourself."
+    : "Pick the class, then type the questions.";
   if (!AI_CHECK_ENABLED) {
     const aiOption = el("submission-filter").querySelector('option[value="ai-drafted"]');
     if (aiOption) aiOption.hidden = true;

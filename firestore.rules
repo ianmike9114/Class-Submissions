@@ -24,8 +24,7 @@ service cloud.firestore {
     // js/firebase-config.js.
     function isSuperAdmin() {
       return isSignedIn() && request.auth.token.email in [
-        "galutira.ianjoseph.f@gmail.com",
-        "ckraigpc@gmail.com"
+        "galutira.ianjoseph.f@gmail.com"
       ];
     }
 
