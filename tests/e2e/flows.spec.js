@@ -1792,12 +1792,21 @@ test("only a super admin sees the AI tools; a co-teacher does not", async ({ bro
   // A key saved in this browser must survive a co-teacher saving Settings.
   const co = await openAsAdmin(browser, CO, "Co Teacher", { owner: OWNER });
   await co.p.waitForURL(/teacher\.html/);
-  await co.p.evaluate(() => localStorage.clear());
+  await co.p.evaluate(() => {
+    localStorage.clear();
+    localStorage.setItem("groqApiKey", "made-up-groq");
+    localStorage.setItem("geminiApiKey", "made-up-gemini");
+  });
+  await co.p.reload();
   await expect(co.p.locator("#role-badge")).toHaveText("Teacher");
   await expect(co.p.locator("#toggle-code-gen")).toBeHidden();
   await co.p.locator("#toggle-settings").click();
   await expect(co.p.locator("#emailjs-service-id")).toBeVisible();
   await expect(co.p.locator("#gemini-settings-section")).toBeHidden();
+  await co.p.locator("#settings-form button[type=submit]").click();
+  await expect(co.p.locator("#settings-message")).toContainText("Saved");
+  expect(await co.p.evaluate(() => [localStorage.getItem("groqApiKey"), localStorage.getItem("geminiApiKey")]))
+    .toEqual(["made-up-groq", "made-up-gemini"]);
 
   // A saved navigation state must not reopen the hidden page.
   await co.p.evaluate(() => sessionStorage.setItem("teacherNavState", JSON.stringify({ view: "view-code-gen" })));
